@@ -1,5 +1,8 @@
 # Rust EQ Max — 16-band system equalizer for Windows
 
+> This is the **`windows`** branch. The Linux version (PipeWire/PulseAudio) is on
+> the [`linux`](../../tree/linux) branch.
+
 Rust EQ Max shows up as its own **output device** in Windows. Any app (Spotify, a
 browser, a game, or Windows itself) can play into it. The audio is run through a
 16-band parametric EQ and played on your real speakers or headphones.
