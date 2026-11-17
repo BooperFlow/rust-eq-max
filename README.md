@@ -88,8 +88,20 @@ On Windows (Rust MSVC toolchain plus Inno Setup 6):
 .\build.ps1          # runs tests, builds release binaries, writes dist\rust-eq-max-Setup-0.1.0.exe
 ```
 
-The GitHub Actions workflow in `.github/workflows/windows.yml` does the same and
-uploads the installer as a build artifact.
+On Linux (cross-compile with MinGW):
+
+```bash
+rustup target add x86_64-pc-windows-gnu
+sudo apt install mingw-w64
+./build.sh           # writes dist/rust-eq-max-0.1.0-portable.exe
+```
+
+`build.sh` also builds the installer if Wine and Inno Setup 6 are installed.
+
+The GitHub Actions workflow in `.github/workflows/windows.yml` builds and tests
+on Windows for every push. Pushing a tag such as `v0.2.0` also publishes a
+GitHub Release with the installer and the portable exe attached. Bump `version`
+in `Cargo.toml` first, because the tag has to match it.
 
 ## How the engine works
 
