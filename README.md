@@ -180,9 +180,17 @@ RUST_EQ_MAX_APO_DLL=$PWD/target/release/rust_eq_max_apo.dll \
 `build.sh` also builds the installer if Wine and Inno Setup 6 are installed.
 
 The GitHub Actions workflow in `.github/workflows/windows.yml` builds and tests
-on Windows for every push. Pushing a tag such as `v0.2.0` also publishes a
-GitHub Release with the installer and the portable exe attached. Bump `version`
-in `Cargo.toml` first, because the tag has to match it.
+on Windows for every push.
+
+**Releases:** each version has one GitHub Release, with the Windows and Linux
+files together.
+1. Bump `version` in `Cargo.toml` to the same value on both the `windows` and
+   `linux` branches.
+2. Push a tag such as `v0.5.0` on `main`/`windows`.
+
+The workflow then creates the release from `.github/release-notes.md`, attaches
+the installer, the portable exe and the Direct exe, and runs the `linux`
+branch's workflow, which attaches the Linux package.
 
 ## How the engine works
 

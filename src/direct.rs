@@ -511,7 +511,18 @@ fn prepare_data_dir() {
     let _ = fs::create_dir_all(&dir);
     let ok = Command::new("icacls")
         .arg(&dir)
-        .args(["/grant", "*S-1-5-32-545:(OI)(CI)M", "*S-1-5-19:(OI)(CI)M", "/T", "/C", "/Q"])
+        .args([
+            "/grant",
+            "*S-1-5-32-545:(OI)(CI)M", // Users: the settings window saves here
+            "*S-1-5-19:(OI)(CI)M",     // LOCAL SERVICE: audiodg.exe's account
+            "*S-1-5-33:(OI)(CI)M",     // WRITE RESTRICTED: audiodg's restricted token
+            "*S-1-15-2-1:(OI)(CI)M",   // ALL APPLICATION PACKAGES (isolated audiodg)
+            "*S-1-15-2-2:(OI)(CI)M",   // ALL RESTRICTED APPLICATION PACKAGES
+            "*S-1-1-0:(OI)(CI)RX",     // Everyone: read
+            "/T",
+            "/C",
+            "/Q",
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .status()
         .is_ok_and(|s| s.success());
@@ -659,6 +670,13 @@ fn tail(path: &std::path::Path, lines: usize) -> String {
     }
 }
 
+fn head(path: &std::path::Path, lines: usize) -> String {
+    match fs::read_to_string(path) {
+        Ok(t) => t.lines().take(lines).collect::<Vec<_>>().join("\n"),
+        Err(e) => format!("({}: {e})", path.display()),
+    }
+}
+
 fn dump_values(out: &mut String, path: &str) {
     match Key::open(path) {
         None => out.push_str(&format!("  [{path}] (missing)\n")),
@@ -724,10 +742,17 @@ pub fn diagnose() -> Result<std::path::PathBuf, String> {
     o.push_str(&command_output("tasklist", &["/m", "rust_eq_max_apo*"]));
     o.push_str("\n\n== Config folder permissions ==\n");
     o.push_str(&command_output("icacls", &[&config::app_dir().to_string_lossy()]));
-    o.push_str("\n\n== config.toml ==\n");
-    o.push_str(&tail(&config::config_path(), 12));
+    o.push_str("\n\n== config.toml (start) ==\n");
+    o.push_str(&head(&config::config_path(), 14));
     o.push_str("\n\n== apo.log (written by the filter inside Windows Audio) ==\n");
     o.push_str(&tail(&config::app_dir().join("apo.log"), 40));
+    o.push_str("\n\n== filter fallback log (LocalService temp, needs admin) ==\n");
+    let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    o.push_str(&tail(
+        &PathBuf::from(windir)
+            .join(r"ServiceProfiles\LocalService\AppData\Local\Temp\rust-eq-max-apo.log"),
+        40,
+    ));
     o.push_str("\n\n== engine.log ==\n");
     o.push_str(&tail(&config::log_path(), 20));
     o.push('\n');

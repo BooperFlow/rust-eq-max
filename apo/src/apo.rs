@@ -28,14 +28,26 @@ const MAX_CHANNELS: u32 = 32;
 /// Append a line to `%ProgramData%\rust-eq-max\apo.log` (never from the
 /// real-time thread). Shows whether Windows loads the filter at all.
 pub fn apo_log(msg: &str) {
-    let path = crate::config::app_dir().join("apo.log");
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024) {
-        let _ = std::fs::remove_file(&path);
-    }
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = writeln!(f, "[{secs}] pid {} {msg}", std::process::id());
+    let line = format!("[{secs}] pid {} {msg}", std::process::id());
+    // Windows Audio runs with a restricted token; if the shared folder isn't
+    // writable, fall back to the service account's own temp folder
+    // (C:\Windows\ServiceProfiles\LocalService\AppData\Local\Temp).
+    let shared = crate::config::app_dir().join("apo.log");
+    if append(&shared, &line).is_err() {
+        let _ = append(
+            &std::env::temp_dir().join("rust-eq-max-apo.log"),
+            &format!("{line} (shared log not writable)"),
+        );
     }
+}
+
+fn append(path: &Path, line: &str) -> std::io::Result<()> {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > 256 * 1024) {
+        let _ = std::fs::remove_file(path);
+    }
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    writeln!(f, "{line}")
 }
 
 /// State shared with the config watcher thread.

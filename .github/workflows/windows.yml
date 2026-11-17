@@ -1,8 +1,13 @@
 name: windows
 
-# Every push builds and tests on Windows and uploads the installer as a
-# workflow artifact. Pushing a tag like v0.1.0 also publishes a GitHub Release
-# with the installer, the portable exe and the Direct exe (no VB-Cable) attached.
+# Every push builds and tests on Windows and uploads the exes as a workflow
+# artifact.
+#
+# Releases: one GitHub Release per version holds the Windows AND Linux files.
+# Bump `version` in Cargo.toml on both the windows and linux branches, then push
+# a tag like v0.5.0 on main/windows. This workflow creates the release, attaches
+# the Windows files, and runs the linux branch's workflow (linux.yml@linux),
+# which builds that branch and attaches the Linux package.
 
 on:
   push:
@@ -15,7 +20,33 @@ permissions:
   contents: write
 
 jobs:
+  release:
+    name: Create the release (version tags only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag \
+              --title "rust-eq-max $GITHUB_REF_NAME" \
+              --notes-file .github/release-notes.md
+
+  linux:
+    name: Linux package
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: BooperFlow/rust-eq-max/.github/workflows/linux.yml@linux
+    with:
+      release-tag: ${{ github.ref_name }}
+    secrets: inherit
+
   build:
+    name: Windows
+    needs: release
     runs-on: windows-latest
     defaults:
       run:
@@ -65,12 +96,11 @@ jobs:
           name: rust-eq-max-${{ env.VERSION }}
           path: dist/*.exe
 
-      - name: Publish GitHub Release
+      - name: Attach to the GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $files = (Get-ChildItem dist\*.exe).FullName
-          gh release create $env:GITHUB_REF_NAME $files `
-            --title "rust-eq-max $env:GITHUB_REF_NAME (Windows)" `
-            --notes-file .github/release-notes.md
+          gh release upload $env:GITHUB_REF_NAME $files --clobber
+          if ($LASTEXITCODE -ne 0) { throw "upload failed" }
