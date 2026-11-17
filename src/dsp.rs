@@ -97,6 +97,8 @@ impl Coef {
 #[derive(Clone, Debug)]
 pub struct EqDesign {
     pub enabled: bool,
+    /// Auto gain, independent of `enabled` (works with the EQ off).
+    pub agc: Option<Agc>,
     pub preamp: f64,
     /// (band index, coefficients) for every active band.
     pub filters: Vec<(usize, Coef)>,
@@ -106,6 +108,7 @@ impl EqDesign {
     pub fn new(cfg: &Config, fs: f64) -> EqDesign {
         EqDesign {
             enabled: cfg.enabled,
+            agc: cfg.autogain.then(|| Agc::new(cfg.autogain_target_db, fs)),
             preamp: 10f64.powf(cfg.preamp_db as f64 / 20.0),
             filters: cfg
                 .bands
@@ -131,35 +134,118 @@ impl EqDesign {
     }
 }
 
-/// Per-channel filter state.
+/// Auto gain (loudness leveler): measures the loudness of the last ~0.4 s and
+/// moves the gain toward `target`, so quiet sound gets louder and loud sound
+/// quieter. Gain goes down quickly and comes back up slowly; silence freezes
+/// it (no hiss pumping); a fast peak limiter keeps boosted peaks from clipping.
+#[derive(Clone, Copy, Debug)]
+pub struct Agc {
+    /// Target loudness, dB RMS (full-scale sine = -3 dB).
+    pub target_db: f64,
+    det: f64,
+    attack: f64,
+    release: f64,
+    lim_release: f64,
+}
+
+pub const AGC_MAX_BOOST_DB: f64 = 20.0;
+pub const AGC_MAX_CUT_DB: f64 = 30.0;
+/// Below this loudness (dB RMS) the sound counts as silence: gain is held.
+pub const AGC_GATE_DB: f64 = -60.0;
+const LIMIT: f64 = 0.94; // about -0.5 dBFS
+
+fn one_pole(seconds: f64, fs: f64) -> f64 {
+    (-1.0 / (seconds * fs)).exp()
+}
+
+impl Agc {
+    pub fn new(target_db: f32, fs: f64) -> Agc {
+        Agc {
+            target_db: target_db as f64,
+            det: one_pole(0.4, fs),
+            attack: one_pole(0.3, fs),
+            release: one_pole(3.0, fs),
+            lim_release: one_pole(0.08, fs),
+        }
+    }
+}
+
+/// Per-channel filter state plus auto-gain state.
 pub struct Processor {
     state: Vec<[f64; 2]>,
+    acc: Vec<f64>,
+    agc_power: f64,
+    agc_gain_db: f64,
+    agc_lim: f64,
 }
 
 impl Processor {
     pub fn new(channels: usize) -> Processor {
         Processor {
             state: vec![[0.0; 2]; channels * NUM_BANDS],
+            acc: vec![0.0; channels],
+            agc_power: 0.0,
+            agc_gain_db: 0.0,
+            agc_lim: 1.0,
         }
+    }
+
+    /// Current auto-gain amount in dB (for display/logging).
+    pub fn agc_gain_db(&self) -> f64 {
+        self.agc_gain_db
     }
 
     /// Process one interleaved frame in place (len must be <= channels).
     #[inline]
     pub fn process_frame(&mut self, d: &EqDesign, frame: &mut [f32]) {
-        if !d.enabled {
+        if !d.enabled && d.agc.is_none() {
             return;
         }
-        for (c, s) in frame.iter_mut().enumerate() {
-            let mut x = *s as f64 * d.preamp;
-            for (band, k) in &d.filters {
-                let st = &mut self.state[c * NUM_BANDS + band];
-                let y = k.b0 * x + st[0];
-                st[0] = k.b1 * x - k.a1 * y + st[1];
-                st[1] = k.b2 * x - k.a2 * y;
-                x = y;
+        let n = frame.len().min(self.acc.len());
+        for c in 0..n {
+            let mut x = frame[c] as f64;
+            if d.enabled {
+                x *= d.preamp;
+                for (band, k) in &d.filters {
+                    let st = &mut self.state[c * NUM_BANDS + band];
+                    let y = k.b0 * x + st[0];
+                    st[0] = k.b1 * x - k.a1 * y + st[1];
+                    st[1] = k.b2 * x - k.a2 * y;
+                    x = y;
+                }
             }
-            *s = (x as f32).clamp(-1.0, 1.0);
+            self.acc[c] = x;
         }
+        if let Some(a) = &d.agc {
+            self.agc(a, n);
+        }
+        for c in 0..n {
+            frame[c] = (self.acc[c] as f32).clamp(-1.0, 1.0);
+        }
+    }
+
+    fn agc(&mut self, a: &Agc, n: usize) {
+        if n == 0 {
+            return;
+        }
+        let acc = &mut self.acc[..n];
+        let power = acc.iter().map(|x| x * x).sum::<f64>() / n as f64;
+        self.agc_power = power + a.det * (self.agc_power - power);
+        let level_db = 10.0 * (self.agc_power + 1e-20).log10();
+        if level_db > AGC_GATE_DB {
+            let want = (a.target_db - level_db).clamp(-AGC_MAX_CUT_DB, AGC_MAX_BOOST_DB);
+            let k = if want < self.agc_gain_db { a.attack } else { a.release };
+            self.agc_gain_db = want + k * (self.agc_gain_db - want);
+        }
+        let g = 10f64.powf(self.agc_gain_db / 20.0);
+        let peak = acc.iter().fold(0.0f64, |m, x| m.max(x.abs())) * g;
+        // Limiter: instant reduction on a peak, quick recovery.
+        self.agc_lim = 1.0 - a.lim_release * (1.0 - self.agc_lim);
+        if peak * self.agc_lim > LIMIT {
+            self.agc_lim = LIMIT / peak;
+        }
+        let g = g * self.agc_lim;
+        acc.iter_mut().for_each(|x| *x *= g);
     }
 
     /// Avoid denormal slowdowns after long silence.
@@ -170,6 +256,9 @@ impl Processor {
                     *z = 0.0;
                 }
             }
+        }
+        if self.agc_power < 1e-30 {
+            self.agc_power = 0.0;
         }
     }
 }
@@ -230,5 +319,64 @@ mod tests {
             }
         }
         assert!((peak / 0.25 - 10f32.powf(6.0 / 20.0)).abs() < 0.02, "{peak}");
+    }
+
+    fn sine_level(cfg: &Config, amp: f32, secs: f64) -> f32 {
+        let d = EqDesign::new(cfg, FS);
+        let mut p = Processor::new(2);
+        let total = (secs * FS) as usize;
+        let mut peak = 0.0f32;
+        for n in 0..total {
+            let v = amp * (2.0 * PI * 440.0 * n as f64 / FS).sin() as f32;
+            let mut f = [v, v];
+            p.process_frame(&d, &mut f);
+            if n > total - 4800 {
+                peak = peak.max(f[0].abs());
+            }
+        }
+        peak
+    }
+
+    #[test]
+    fn autogain_levels_quiet_and_loud_sound_with_eq_off() {
+        let mut cfg = Config::default();
+        cfg.enabled = false;
+        cfg.autogain = true;
+        cfg.autogain_target_db = -18.0;
+        // A sine at -18 dB RMS has peak 10^(-15/20) ~ 0.178.
+        let want = 10f32.powf(-15.0 / 20.0);
+        let quiet = sine_level(&cfg, 0.02, 30.0); // ~ -37 dB RMS: boosted
+        let loud = sine_level(&cfg, 0.9, 30.0); // ~ -4 dB RMS: cut
+        assert!((quiet / want - 1.0).abs() < 0.1, "quiet -> {quiet}");
+        assert!((loud / want - 1.0).abs() < 0.1, "loud -> {loud}");
+        // Boost is capped: near-silence is not lifted to the target.
+        let faint = sine_level(&cfg, 0.002, 30.0);
+        assert!(faint < 0.002 * 10f32.powf(20.0 / 20.0) * 1.05, "faint -> {faint}");
+    }
+
+    #[test]
+    fn autogain_never_clips() {
+        let mut cfg = Config::default();
+        cfg.autogain = true;
+        cfg.autogain_target_db = -6.0;
+        let d = EqDesign::new(&cfg, FS);
+        let mut p = Processor::new(1);
+        // Long quiet passage (gain rises), then a sudden full-scale burst.
+        for n in 0..(10.0 * FS) as usize {
+            let mut f = [0.05 * (2.0 * PI * 300.0 * n as f64 / FS).sin() as f32];
+            p.process_frame(&d, &mut f);
+        }
+        for n in 0..4800 {
+            let mut f = [(2.0 * PI * 300.0 * n as f64 / FS).sin() as f32];
+            p.process_frame(&d, &mut f);
+            assert!(f[0].abs() <= LIMIT as f32 + 1e-6, "{}", f[0]);
+        }
+    }
+
+    #[test]
+    fn autogain_off_by_default() {
+        let cfg = Config::default();
+        assert!(!cfg.autogain);
+        assert!(EqDesign::new(&cfg, FS).agc.is_none());
     }
 }

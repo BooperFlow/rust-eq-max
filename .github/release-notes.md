@@ -1,5 +1,8 @@
 16-band parametric system equalizer, written in Rust, for **Windows and Linux**. Every release contains the files for both systems.
 
+### What's new in 0.5.2
+- **Auto gain** button: evens out the volume. Quiet sound gets louder (up to +20 dB), loud sound gets quieter, and a built-in limiter stops boosted peaks from clipping. It works with the EQ on or off. The Target slider sets how loud it aims for (default -18 dB). Silence isn't boosted, so background hiss doesn't swell during pauses.
+
 ### What's new in 0.5.1
 - **Tray icon** on Windows and Linux. While Rust EQ Max runs in the background, its icon sits in the system tray, and closing the settings window keeps it there. Click it to open the settings. The menu has Open settings, EQ on (quick on/off) and Quit. On plain GNOME (Debian, Fedora), install the AppIndicator extension to see tray icons: `sudo apt install gnome-shell-extension-appindicator`.
 - The settings window picks up changes made from the tray while it's open.
