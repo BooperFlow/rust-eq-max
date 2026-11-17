@@ -48,11 +48,18 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Run]
 Filename: "{app}\{#AppExe}"; Parameters: "--engine"; Flags: nowait
 Filename: "{app}\{#AppExe}"; Description: "Open Rust EQ Max settings"; Flags: nowait postinstall skipifsilent
+; In-app updates run this installer with /SILENT /relaunch=1: reopen the settings window.
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: ShouldRelaunch
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#AppExe}"; Flags: runhidden; RunOnceId: "KillRustEqMax"
 
 [Code]
+function ShouldRelaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|0}') = '1';
+end;
+
 function VBCableInstalled: Boolean;
 var
   FindRec: TFindRec;

@@ -83,6 +83,23 @@ q = 0.7
 Presets are stored in `%APPDATA%\rust-eq-max\presets\`. The engine log is
 `%APPDATA%\rust-eq-max\engine.log`.
 
+## Updates
+
+The settings window checks GitHub Releases (`v*` tags) at startup. When a
+newer version exists, a banner offers **Update now**. You can also click
+**Check for updates** in the top-right corner. The update downloads, installs,
+restarts the engine and reopens the window. Your settings and presets are kept.
+
+When Rust EQ Max was installed with the installer, the new installer runs
+silently, so the version shown in Windows "Apps" stays correct. The portable
+exe replaces itself in place instead.
+
+The update check needs the repository to be **public**. While it's private,
+the app shows "Can't reach the releases…". To update from a private
+repository, start the app with the environment variable
+`RUST_EQ_MAX_GITHUB_TOKEN` set to a GitHub token that has read access to the
+repo.
+
 ## Build
 
 On Windows (Rust MSVC toolchain plus Inno Setup 6):

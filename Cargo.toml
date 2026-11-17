@@ -1,6 +1,6 @@
 [package]
 name = "rust-eq-max"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "16-band parametric system equalizer for Windows (virtual output device + Rust DSP engine)"
 license = "MIT"
@@ -19,6 +19,7 @@ serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 arc-swap = "1"
 ringbuf = "0.4"
+ureq = { version = "2", features = ["json"] }
 eframe = "0.29"
 
 [profile.release]
