@@ -95,6 +95,13 @@ audio processing and configuration is done in Rust.
   frequency, gain, Q, and on/off.
 - **Preamp / Auto preamp:** lower the overall level so boosts don't clip.
 - **Presets:** save, load and delete.
+- **Tray icon:** while Rust EQ Max runs in the background, its icon sits in
+  the notification area (bottom right; it may be under the ^ arrow). Closing
+  the settings window keeps it there. Click the icon to open the settings. Its
+  menu has **Open settings**, **EQ on** (switch the EQ off and on) and **Quit
+  Rust EQ Max**. Quit stops the engine; in the Direct exe it bypasses the EQ
+  until you open the app again. The Direct exe's icon also comes back at
+  sign-in.
 - **Turn off the EQ when this window is closed:** off by default, so the EQ
   keeps running in the background. When ticked, closing the window stops the
   engine, and it doesn't start at sign-in; opening Rust EQ Max starts it
@@ -191,6 +198,10 @@ files together.
 The workflow then creates the release from `.github/release-notes.md`, attaches
 the installer, the portable exe and the Direct exe, and runs the `linux`
 branch's workflow, which attaches the Linux package.
+
+**Version numbers:** no digit after the first goes past 9. The next version
+after x.y.9 is x.(y+1).0, and after x.9.9 it is (x+1).0.0 (0.5.9 → 0.6.0,
+0.9.9 → 1.0.0). CI refuses a version like 0.5.10.
 
 ## How the engine works
 
