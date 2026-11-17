@@ -1,4 +1,4 @@
-16-band parametric system equalizer for Windows, written in Rust.
+**Windows build.** 16-band parametric system equalizer, written in Rust. (Linux builds are under the `linux-v*` releases.)
 
 ### Downloads
 - **rust-eq-max-Setup-x.y.z.exe**: the installer (recommended). It adds Start-menu shortcuts and starts the engine when you sign in.

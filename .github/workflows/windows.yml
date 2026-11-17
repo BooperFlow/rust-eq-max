@@ -6,7 +6,7 @@ name: windows
 
 on:
   push:
-    branches: [main]
+    branches: [main, windows]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -60,5 +60,5 @@ jobs:
         run: |
           $files = (Get-ChildItem dist\*.exe).FullName
           gh release create $env:GITHUB_REF_NAME $files `
-            --title "rust-eq-max $env:GITHUB_REF_NAME" `
+            --title "rust-eq-max $env:GITHUB_REF_NAME (Windows)" `
             --notes-file .github/release-notes.md
