@@ -1,23 +1,26 @@
-**Linux build.** 16-band parametric system equalizer, written in Rust. Windows builds are the `v*` releases.
+16-band parametric system equalizer, written in Rust, for **Windows and Linux**. Every release contains the files for both systems.
 
-### What's new in 0.4.0
-- New setting **Turn off the EQ when this window is closed** (off by default). When ticked, closing the window stops the engine and removes the Rust EQ Max device (apps fall back to your real output), and nothing starts at login; opening the app turns it back on.
+### What's new in 0.5.0
+- Windows Direct exe: fixes the EQ not applying on recent Windows builds. Windows Audio runs with a restricted account that couldn't read the EQ settings, so the filter loaded but stayed flat. The settings folder now grants it access, and the filter keeps a fallback log that **Diagnostics…** includes.
+- One release per version, with the Windows and Linux files together. In-app updates look for the newest version that has a file for your system.
 
-### Download
-- **rust-eq-max-x.y.z-linux-x86_64.tar.gz**: the program plus install and uninstall scripts. It needs glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch).
+### Downloads
+**Windows**
+- **rust-eq-max-x.y.z-direct.exe**: Direct mode. One exe, nothing else to install. Tick your speakers or headphones and click Apply; the EQ then runs inside Windows' own audio engine. No separate output device. Needs admin once per change.
+- **rust-eq-max-Setup-x.y.z.exe**: installer, virtual-cable mode. It adds Start-menu shortcuts and starts the engine when you sign in. Needs the free **[VB-Audio Virtual Cable](https://vb-audio.com/Cable/)** (run its setup as administrator, then reboot). That gives you a separate "Equalizer" output device to pick in apps.
+- **rust-eq-max-x.y.z-portable.exe**: the virtual-cable version as a single exe, without an installer. Also needs VB-Cable.
 
-### Install
-```bash
-tar xzf rust-eq-max-*-linux-x86_64.tar.gz
-cd rust-eq-max-*-linux-x86_64
-./install.sh
-```
-No root access is needed. The script installs to `~/.local/bin`, adds "Rust EQ Max" to your app menu, and starts the engine at login.
-
-Then choose **Rust EQ Max** as the output device in your apps or sound settings. The engine creates this virtual device itself, so no extra driver is needed.
+**Linux**
+- **rust-eq-max-x.y.z-linux-x86_64.tar.gz**: needs glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch) and PipeWire or PulseAudio. Install without root:
+  ```bash
+  tar xzf rust-eq-max-*-linux-x86_64.tar.gz
+  cd rust-eq-max-*-linux-x86_64
+  ./install.sh
+  ```
+  It adds a "Rust EQ Max" output device and an app-menu entry, and starts the engine at login. Uninstall with `~/.local/share/rust-eq-max/uninstall.sh`.
 
 ### Updating
-The app updates itself: click **Check for updates** in the settings window, or run `rust-eq-max --update`.
-
-### Requirement
-PipeWire (`pw-cat`, `pw-cli`, `pw-dump`; package `pipewire-bin` on Debian/Ubuntu or `pipewire-utils` on Fedora) or PulseAudio (`pactl`, `parec`, `pacat`; package `pulseaudio-utils`).
+Click **Check for updates** in the settings window. It updates to the newest release that has a file for your system:
+- The Windows installer version updates through the installer.
+- The portable, Direct and Linux versions replace themselves.
+- The Direct version then asks once for admin to install the new audio filter.

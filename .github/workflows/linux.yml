@@ -1,15 +1,24 @@
 name: linux
 
 # Every push to the linux branch builds and tests on Linux and uploads the
-# package as a workflow artifact. Pushing a tag like linux-v0.1.0 also
-# publishes a GitHub Release with the package attached.
+# package as a workflow artifact.
+#
+# Releases: one GitHub Release per version holds the Windows and Linux files.
+# A version tag (vX.Y.Z) is pushed on main/windows; that branch's workflow
+# creates the release and calls this workflow (workflow_call with
+# release-tag), which builds the linux branch and attaches the package.
 
 on:
   push:
     branches: [linux]
-    tags: ["linux-v*"]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release-tag:
+        description: "Version tag (vX.Y.Z) whose release gets the Linux package"
+        type: string
+        required: true
 
 permissions:
   contents: write
@@ -20,6 +29,9 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Called for a release: build the linux branch, not the tagged commit.
+          ref: ${{ inputs.release-tag && 'linux' || '' }}
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -27,10 +39,12 @@ jobs:
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
           echo "VERSION=$v" >> "$GITHUB_ENV"
-          if [[ "$GITHUB_REF" == refs/tags/linux-v* && "$GITHUB_REF_NAME" != "linux-v$v" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $v"
+          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "v$v" ]]; then
+            echo "::error::Release $RELEASE_TAG does not match the linux branch's Cargo.toml version $v"
             exit 1
           fi
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
 
       - name: Test
         run: cargo test --release
@@ -43,11 +57,9 @@ jobs:
           name: rust-eq-max-${{ env.VERSION }}-linux
           path: dist/*.tar.gz
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/linux-v')
+      - name: Attach to the GitHub Release
+        if: inputs.release-tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz \
-            --title "rust-eq-max v$VERSION (Linux)" \
-            --notes-file .github/release-notes.md
+          RELEASE_TAG: ${{ inputs.release-tag }}
+        run: gh release upload "$RELEASE_TAG" dist/*.tar.gz --clobber

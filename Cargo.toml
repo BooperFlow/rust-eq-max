@@ -1,6 +1,6 @@
 [package]
 name = "rust-eq-max"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 description = "16-band parametric system equalizer for Linux (PipeWire/PulseAudio virtual output device + Rust DSP engine)"
 license = "MIT"

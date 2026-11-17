@@ -19,10 +19,8 @@ pub const REPO: &str = "BooperFlow/rust-eq-max";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const TOKEN_ENV: &str = "RUST_EQ_MAX_GITHUB_TOKEN";
 
-#[cfg(windows)]
+/// One release per version (`vX.Y.Z`) holds the Windows and Linux files.
 pub const TAG_PREFIX: &str = "v";
-#[cfg(not(windows))]
-pub const TAG_PREFIX: &str = "linux-v";
 
 #[derive(Deserialize)]
 struct GhRelease {
@@ -147,26 +145,23 @@ pub fn check() -> Result<Option<Update>, String> {
 
 fn pick_update(releases: Vec<GhRelease>, current: &str) -> Result<Option<Update>, String> {
     let current = parse_version(current).ok_or("invalid current version")?;
+    // Newest newer release that has a download for this build (a release
+    // may contain only some platforms).
     let newest = releases
         .into_iter()
         .filter(|r| !r.draft && !r.prerelease)
         .filter_map(|r| {
             let v = r.tag_name.strip_prefix(TAG_PREFIX)?.to_string();
-            Some((parse_version(&v)?, v, r))
+            let pv = parse_version(&v)?;
+            let want = asset_name_for(&v);
+            let i = r.assets.iter().position(|a| a.name == want)?;
+            (pv > current).then_some((pv, v, i, r))
         })
-        .max_by_key(|(pv, _, _)| *pv);
-    let Some((pv, version, rel)) = newest else {
+        .max_by_key(|(pv, _, _, _)| *pv);
+    let Some((_, version, i, rel)) = newest else {
         return Ok(None);
     };
-    if pv <= current {
-        return Ok(None);
-    }
-    let want = asset_name_for(&version);
-    let asset = rel
-        .assets
-        .iter()
-        .find(|a| a.name == want)
-        .ok_or_else(|| format!("Version {version} has no download named {want}."))?;
+    let asset = &rel.assets[i];
     Ok(Some(Update {
         version,
         page_url: rel.html_url.clone(),
@@ -401,8 +396,15 @@ mod tests {
     }
 
     #[test]
-    fn missing_asset_is_an_error() {
-        let releases = vec![rel(&format!("{TAG_PREFIX}0.3.0"), &["unrelated.zip"])];
-        assert!(pick_update(releases, "0.2.0").is_err());
+    fn releases_without_this_platform_are_skipped() {
+        let releases = vec![
+            rel("v0.4.0", &[&asset_name_for("0.4.0")]),
+            rel("v0.5.0", &["unrelated.zip"]),
+            rel("linux-v0.9.0", &[&asset_name_for("0.9.0")]),
+        ];
+        let u = pick_update(releases, "0.2.0").unwrap().unwrap();
+        assert_eq!(u.version, "0.4.0");
+        let only_other = vec![rel("v0.5.0", &["unrelated.zip"])];
+        assert!(pick_update(only_other, "0.2.0").unwrap().is_none());
     }
 }

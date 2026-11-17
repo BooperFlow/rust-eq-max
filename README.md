@@ -21,7 +21,7 @@ creates itself, so there is no driver or kernel module to install.
 ## Install
 
 Download `rust-eq-max-x.y.z-linux-x86_64.tar.gz` from
-[Releases](../../releases) (the `linux-v*` releases), then:
+[Releases](../../releases) (every release has the Linux package), then:
 
 ```bash
 tar xzf rust-eq-max-*-linux-x86_64.tar.gz
@@ -107,7 +107,7 @@ Presets are stored in `~/.config/rust-eq-max/presets/`. The engine log is
 
 ## Updates
 
-The settings window checks GitHub Releases (`linux-v*` tags) at startup. When a
+The settings window checks GitHub Releases (`v*` tags, the newest that has a Linux package) at startup. When a
 newer version exists, a banner offers **Update now**. You can also click
 **Check for updates** in the top-right corner. The update downloads, installs,
 restarts the engine and reopens the window. Your settings and presets are kept.
@@ -132,9 +132,11 @@ No audio development packages are needed, because the engine talks to the
 sound server through its command-line tools.
 
 The GitHub Actions workflow in `.github/workflows/linux.yml` builds and tests
-every push to this branch. Pushing a tag such as `linux-v0.2.0` also publishes
-a GitHub Release with the package attached. Bump `version` in `Cargo.toml`
-first, because the tag has to match it.
+every push to this branch. Each version has one GitHub Release with the
+Windows and Linux files. Bump `version` in `Cargo.toml` on both the `linux`
+and `windows` branches, then push a tag such as `v0.5.0` on `main`. The
+Windows workflow creates the release and calls this branch's workflow, which
+attaches the Linux package.
 
 ## How the engine works
 
