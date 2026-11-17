@@ -5,6 +5,8 @@ pub mod config;
 pub mod devices;
 pub mod dsp;
 pub mod ipc;
+#[cfg(windows)]
+pub mod tray;
 pub mod update;
 #[cfg(all(windows, feature = "direct"))]
 pub mod direct;

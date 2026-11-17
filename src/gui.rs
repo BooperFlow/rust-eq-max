@@ -61,6 +61,7 @@ struct App {
     cfg: Config,
     saved: Config,
     dirty_at: Option<Instant>,
+    last_disk_check: Instant,
     selected: usize,
     dragging: Option<usize>,
     outputs: Vec<String>,
@@ -90,6 +91,12 @@ impl App {
                 message = format!("Could not start engine: {e}");
             }
         }
+        // Direct build: the tray icon is its own small process.
+        #[cfg(feature = "direct")]
+        {
+            rust_eq_max::tray::ensure_tray();
+            rust_eq_max::direct::set_tray_autostart(!cfg.stop_on_close);
+        }
         let status = Arc::new(Mutex::new(EngineStatus::Unknown));
         if !DIRECT {
             let status = status.clone();
@@ -105,6 +112,7 @@ impl App {
             saved: cfg.clone(),
             cfg,
             dirty_at: None,
+            last_disk_check: Instant::now(),
             selected: 8,
             dragging: None,
             outputs: vec![],
@@ -256,7 +264,28 @@ impl App {
         self.cfg.preamp_db = -((peak.max(0.0) * 10.0).ceil() / 10.0) as f32;
     }
 
+    /// Pick up changes made outside the window (tray "EQ on", hand edits),
+    /// unless the window has unsaved changes of its own.
+    fn reload_external(&mut self, ctx: &egui::Context) {
+        if self.last_disk_check.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.last_disk_check = Instant::now();
+        if self.cfg != self.saved {
+            return;
+        }
+        if let Ok(disk) = Config::load(&config::config_path()) {
+            if disk != self.saved {
+                self.cfg = disk.clone();
+                self.saved = disk;
+                ctx.request_repaint();
+            }
+        }
+        ctx.request_repaint_after(Duration::from_secs(1));
+    }
+
     fn autosave(&mut self, ctx: &egui::Context) {
+        self.reload_external(ctx);
         if self.cfg == self.saved {
             self.dirty_at = None;
             return;
@@ -647,6 +676,11 @@ impl eframe::App for App {
         if self.cfg.stop_on_close {
             if DIRECT {
                 self.cfg.paused = true;
+                #[cfg(feature = "direct")]
+                {
+                    rust_eq_max::tray::stop_tray();
+                    rust_eq_max::direct::set_tray_autostart(false);
+                }
             } else {
                 ipc::stop_engine(Duration::from_secs(3));
             }

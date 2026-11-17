@@ -8,6 +8,7 @@
 //!   rust-eq-max.exe --direct-apply {guid},{guid}   put the EQ on these playback devices
 //!   rust-eq-max.exe --direct-uninstall             remove the audio filter from Windows
 //!   rust-eq-max.exe --direct-diagnose              write %ProgramData%\rust-eq-max\diagnostics.txt
+//!   rust-eq-max.exe --tray                         tray icon only (started by the window / at sign-in)
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -39,6 +40,21 @@ fn main() {
             Some(direct::apply(&ids))
         } else if pos(direct::UNINSTALL_FLAG).is_some() {
             Some(direct::uninstall())
+        } else if pos(rust_eq_max::tray::TRAY_FLAG).is_some() {
+            rust_eq_max::tray::run_standalone(|| {
+                let on: Vec<String> = direct::status()
+                    .endpoints
+                    .into_iter()
+                    .filter(|e| e.eq_on)
+                    .map(|e| e.name)
+                    .collect();
+                if on.is_empty() {
+                    "EQ not active on any device".into()
+                } else {
+                    format!("EQ on: {}", on.join(", "))
+                }
+            });
+            return;
         } else if pos(direct::DIAGNOSE_FLAG).is_some() {
             Some(direct::diagnose().map(|_| ()))
         } else {

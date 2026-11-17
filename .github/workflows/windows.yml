@@ -60,6 +60,11 @@ jobs:
         run: |
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           "VERSION=$v" >> $env:GITHUB_ENV
+          # Numbering rule: a digit never reaches 10; x.y.9 -> x.(y+1).0, x.9.9 -> (x+1).0.0
+          $parts = $v.Split('.')
+          if ([int]$parts[1] -gt 9 -or [int]$parts[2] -gt 9) {
+            throw "Version $v breaks the numbering rule (after x.y.9 comes x.(y+1).0)"
+          }
           if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF_NAME -ne "v$v") {
             throw "Tag $env:GITHUB_REF_NAME does not match Cargo.toml version $v"
           }

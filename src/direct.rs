@@ -273,6 +273,37 @@ fn enable_privileges() -> Result<(), String> {
     Ok(())
 }
 
+/// Start the tray icon (`--tray`) at sign-in, for the current user only.
+pub fn set_tray_autostart(on: bool) {
+    const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    const NAME: &str = "Rust EQ Max (tray)";
+    let mut h = HKEY::default();
+    let r = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            &wide(RUN),
+            0,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_READ | KEY_WRITE,
+            None,
+            &mut h,
+            None,
+        )
+    };
+    if r != ERROR_SUCCESS {
+        return;
+    }
+    let key = Key(h);
+    if on {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = key.set_sz(NAME, &format!("\"{}\" {}", exe.display(), crate::tray::TRAY_FLAG));
+        }
+    } else {
+        key.delete_value(NAME);
+    }
+}
+
 // -------------------------------------------------------------- status --
 
 #[derive(Clone, Debug, PartialEq)]

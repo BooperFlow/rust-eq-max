@@ -50,6 +50,14 @@ pub fn run(started_by_app: bool) {
     };
 
     log_line("engine started");
+    // Tray icon (its own thread + message loop); "Quit" sets `quit`.
+    let tray = {
+        let status = status.clone();
+        rust_eq_max::tray::spawn(
+            move || status.lock().map(|s| s.clone()).unwrap_or_default(),
+            quit.clone(),
+        )
+    };
     let path = config::config_path();
     let mut cfg = Config::load_or_default();
     let mut mtime = modified(&path);
@@ -62,6 +70,7 @@ pub fn run(started_by_app: bool) {
         // 0. Stop on request (updater / settings window).
         if quit.load(Ordering::Relaxed) {
             drop(engine.take()); // closes the audio streams
+            let _ = tray.join(); // icon removed before the process exits
             log_line("engine stopped on request");
             return;
         }

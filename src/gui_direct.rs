@@ -206,6 +206,8 @@ impl App {
                         .on_hover_text("Turns the EQ off on every device, restores the devices' own sound effects and deletes the audio filter. Your EQ settings and presets are kept.")
                         .clicked()
                     {
+                        rust_eq_max::tray::stop_tray();
+                        direct::set_tray_autostart(false);
                         self.direct.run(
                             "Removing the audio filter…",
                             direct::UNINSTALL_FLAG.to_string(),
