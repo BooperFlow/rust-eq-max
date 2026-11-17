@@ -1,5 +1,10 @@
 16-band parametric system equalizer, written in Rust, for **Windows and Linux**. Every release contains the files for both systems.
 
+### What's new in 0.5.1
+- **Tray icon** on Windows and Linux. While Rust EQ Max runs in the background, its icon sits in the system tray, and closing the settings window keeps it there. Click it to open the settings. The menu has Open settings, EQ on (quick on/off) and Quit. On plain GNOME (Debian, Fedora), install the AppIndicator extension to see tray icons: `sudo apt install gnome-shell-extension-appindicator`.
+- The settings window picks up changes made from the tray while it's open.
+- Version numbers never go past 9 in the second or third digit: after 0.5.9 comes 0.6.0.
+
 ### What's new in 0.5.0
 - Windows Direct exe: fixes the EQ not applying on recent Windows builds. Windows Audio runs with a restricted account that couldn't read the EQ settings, so the filter loaded but stayed flat. The settings folder now grants it access, and the filter keeps a fallback log that **Diagnostics…** includes.
 - One release per version, with the Windows and Linux files together. In-app updates look for the newest version that has a file for your system.

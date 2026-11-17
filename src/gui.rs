@@ -56,6 +56,7 @@ struct App {
     cfg: Config,
     saved: Config,
     dirty_at: Option<Instant>,
+    last_disk_check: Instant,
     selected: usize,
     dragging: Option<usize>,
     sinks: Vec<Sink>,
@@ -93,6 +94,7 @@ impl App {
             saved: cfg.clone(),
             cfg,
             dirty_at: None,
+            last_disk_check: Instant::now(),
             selected: 8,
             dragging: None,
             sinks: vec![],
@@ -242,7 +244,28 @@ impl App {
         self.cfg.preamp_db = -((peak.max(0.0) * 10.0).ceil() / 10.0) as f32;
     }
 
+    /// Pick up changes made outside the window (tray "EQ on", hand edits),
+    /// unless the window has unsaved changes of its own.
+    fn reload_external(&mut self, ctx: &egui::Context) {
+        if self.last_disk_check.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.last_disk_check = Instant::now();
+        if self.cfg != self.saved {
+            return;
+        }
+        if let Ok(disk) = Config::load(&config::config_path()) {
+            if disk != self.saved {
+                self.cfg = disk.clone();
+                self.saved = disk;
+                ctx.request_repaint();
+            }
+        }
+        ctx.request_repaint_after(Duration::from_secs(1));
+    }
+
     fn autosave(&mut self, ctx: &egui::Context) {
+        self.reload_external(ctx);
         if self.cfg == self.saved {
             self.dirty_at = None;
             return;
