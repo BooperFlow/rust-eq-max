@@ -10,7 +10,7 @@ use rust_eq_max::backend::{self, Backend};
 use rust_eq_max::config::{self, log_line, Config, CHANNELS, SAMPLE_RATE, STATUS_ADDR};
 use rust_eq_max::dsp::{EqDesign, Processor};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,12 +32,13 @@ pub fn run() {
         }
     };
     let status = Arc::new(Mutex::new(String::from("starting")));
+    let quit = Arc::new(AtomicBool::new(false));
     {
         let status = status.clone();
+        let quit = quit.clone();
         thread::spawn(move || {
-            for mut s in listener.incoming().flatten() {
-                let msg = status.lock().unwrap().clone();
-                let _ = s.write_all(msg.as_bytes());
+            for s in listener.incoming().flatten() {
+                handle_client(s, &status, &quit);
             }
         });
     }
@@ -48,6 +49,10 @@ pub fn run() {
 
     log_line("engine started");
     let backend = loop {
+        if quit.load(Ordering::Relaxed) {
+            log_line("engine stopped on request");
+            return;
+        }
         match Backend::detect() {
             Ok(b) => break b,
             Err(e) => {
@@ -66,6 +71,13 @@ pub fn run() {
     let mut last_error = String::new();
 
     loop {
+        // 0. Stop on request (updater / settings window).
+        if quit.load(Ordering::Relaxed) {
+            drop(engine.take()); // stops the capture/playback helpers
+            log_line("engine stopped on request");
+            return;
+        }
+
         // 1. Hot-reload config.
         let m = modified(&path);
         if m != mtime {
@@ -132,6 +144,23 @@ pub fn run() {
 
         thread::sleep(Duration::from_millis(250));
     }
+}
+
+/// One request on the status port: `status` -> status line, `quit` -> `bye`
+/// and the engine shuts down (see `rust_eq_max::ipc`).
+fn handle_client(mut s: TcpStream, status: &Mutex<String>, quit: &AtomicBool) {
+    let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
+    let mut line = String::new();
+    if let Ok(clone) = s.try_clone() {
+        let _ = BufReader::new(clone).read_line(&mut line);
+    }
+    let reply = if line.trim() == "quit" {
+        quit.store(true, Ordering::Relaxed);
+        "bye".to_string()
+    } else {
+        status.lock().unwrap().clone()
+    };
+    let _ = s.write_all(reply.as_bytes());
 }
 
 fn modified(p: &Path) -> Option<SystemTime> {

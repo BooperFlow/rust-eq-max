@@ -62,6 +62,7 @@ To uninstall, run `~/.local/share/rust-eq-max/uninstall.sh`. Your settings in
 |---|---|
 | `rust-eq-max` | Opens the settings window, and starts the engine if it isn't running. |
 | `rust-eq-max --engine` | Runs the background audio engine (only one at a time). |
+| `rust-eq-max --update` | Updates to the newest Linux release from the terminal. |
 | `rust-eq-max --remove-virtual-device` | Removes the "Rust EQ Max" device (used by the uninstaller). |
 
 In the settings window:
@@ -98,6 +99,22 @@ q = 0.7
 
 Presets are stored in `~/.config/rust-eq-max/presets/`. The engine log is
 `~/.config/rust-eq-max/engine.log`.
+
+## Updates
+
+The settings window checks GitHub Releases (`linux-v*` tags) at startup. When a
+newer version exists, a banner offers **Update now**. You can also click
+**Check for updates** in the top-right corner. The update downloads, installs,
+restarts the engine and reopens the window. Your settings and presets are kept.
+
+The new version replaces the installed binary in place, and the engine
+restarts on the new version.
+
+The update check needs the repository to be **public**. While it's private,
+the app shows "Can't reach the releases…". To update from a private
+repository, start the app with the environment variable
+`RUST_EQ_MAX_GITHUB_TOKEN` set to a GitHub token that has read access to the
+repo.
 
 ## Build
 

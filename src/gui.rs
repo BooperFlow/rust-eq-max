@@ -3,11 +3,11 @@
 
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Sense, Slider, Stroke, Vec2};
-use rust_eq_max::config::{self, Config, FilterType, Preset, NUM_BANDS, STATUS_ADDR};
+use rust_eq_max::config::{self, Config, FilterType, Preset, NUM_BANDS};
+use rust_eq_max::ipc;
+use rust_eq_max::update::{self, Applied, Update};
 use rust_eq_max::backend::{Backend, Sink};
 use rust_eq_max::dsp::EqDesign;
-use std::io::Read;
-use std::net::{SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -35,6 +35,17 @@ pub fn run() -> eframe::Result<()> {
 }
 
 #[derive(Clone)]
+enum UpdState {
+    Idle,
+    Checking,
+    UpToDate,
+    Available(Update),
+    Working(String),
+    /// Error message; `true` = show it in the banner (manual check / update).
+    Failed(String, bool),
+}
+
+#[derive(Clone)]
 enum EngineStatus {
     Unknown,
     Running(String),
@@ -52,6 +63,8 @@ struct App {
     presets: Vec<String>,
     preset_name: String,
     message: String,
+    upd: Arc<Mutex<UpdState>>,
+    ctx: egui::Context,
 }
 
 impl App {
@@ -68,6 +81,7 @@ impl App {
         let status = Arc::new(Mutex::new(EngineStatus::Unknown));
         {
             let status = status.clone();
+            let ctx = ctx.clone();
             thread::spawn(move || loop {
                 let s = query_engine();
                 *status.lock().unwrap() = s;
@@ -86,9 +100,121 @@ impl App {
             presets: config::list_presets(),
             preset_name: String::new(),
             message,
+            upd: Arc::new(Mutex::new(UpdState::Idle)),
+            ctx,
         };
         app.refresh_devices();
+        app.start_check(false);
         app
+    }
+
+    // ----------------------------------------------------------- updates --
+
+    fn set_upd(&self, s: UpdState) {
+        *self.upd.lock().unwrap() = s;
+        self.ctx.request_repaint();
+    }
+
+    /// Look for a newer release in the background. Errors from the automatic
+    /// startup check stay quiet (shown as a tooltip only).
+    fn start_check(&self, manual: bool) {
+        self.set_upd(UpdState::Checking);
+        let (upd, ctx) = (self.upd.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            let result = match update::check() {
+                Ok(Some(u)) => UpdState::Available(u),
+                Ok(None) if manual => UpdState::UpToDate,
+                Ok(None) => UpdState::Idle,
+                Err(e) => UpdState::Failed(e, manual),
+            };
+            *upd.lock().unwrap() = result;
+            ctx.request_repaint();
+        });
+    }
+
+    /// Download + install, then reopen the window from the new version.
+    fn start_update(&mut self, u: Update) {
+        if self.cfg.save(&config::config_path()).is_ok() {
+            self.saved = self.cfg.clone();
+        }
+        self.set_upd(UpdState::Working(format!("Downloading v{}…", u.version)));
+        let (upd, ctx) = (self.upd.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            let progress = |done: u64, total: u64| {
+                let pct = if total > 0 { done * 100 / total } else { 0 };
+                *upd.lock().unwrap() =
+                    UpdState::Working(format!("Downloading v{}… {pct}%", u.version));
+                ctx.request_repaint();
+            };
+            let result = update::download(&u, &progress).and_then(|path| {
+                *upd.lock().unwrap() = UpdState::Working(format!("Installing v{}…", u.version));
+                ctx.request_repaint();
+                update::apply(&u, &path)
+            });
+            match result {
+                // The installer takes over (and reopens the window).
+                Ok(Applied::InstallerStarted) => std::process::exit(0),
+                Ok(Applied::Replaced) => {
+                    let _ = update::relaunch_gui();
+                    std::process::exit(0);
+                }
+                Err(e) => {
+                    *upd.lock().unwrap() = UpdState::Failed(e, true);
+                    ctx.request_repaint();
+                }
+            }
+        });
+    }
+
+    fn update_banner(&mut self, ctx: &egui::Context) {
+        let st = self.upd.lock().unwrap().clone();
+        if !matches!(
+            st,
+            UpdState::Available(_) | UpdState::Working(_) | UpdState::UpToDate | UpdState::Failed(_, true)
+        ) {
+            return;
+        }
+        egui::TopBottomPanel::top("update_banner").show(ctx, |ui| {
+            ui.horizontal(|ui| match st {
+                UpdState::Available(u) => {
+                    ui.colored_label(
+                        Color32::from_rgb(80, 160, 230),
+                        format!(
+                            "Update available: v{} (you have v{})",
+                            u.version,
+                            update::CURRENT_VERSION
+                        ),
+                    );
+                    if ui.button("Update now").clicked() {
+                        self.start_update(u.clone());
+                    }
+                    ui.hyperlink_to("What's new", &u.page_url);
+                    if ui.small_button("Later").clicked() {
+                        self.set_upd(UpdState::Idle);
+                    }
+                }
+                UpdState::Working(msg) => {
+                    ui.spinner();
+                    ui.label(msg);
+                }
+                UpdState::UpToDate => {
+                    ui.label(format!(
+                        "You have the latest version (v{}).",
+                        update::CURRENT_VERSION
+                    ));
+                    if ui.small_button("OK").clicked() {
+                        self.set_upd(UpdState::Idle);
+                    }
+                }
+                UpdState::Failed(msg, _) => {
+                    ui.colored_label(Color32::from_rgb(225, 85, 75), msg);
+                    if ui.small_button("OK").clicked() {
+                        self.set_upd(UpdState::Idle);
+                    }
+                }
+                _ => {}
+            });
+        });
     }
 
     fn refresh_devices(&mut self) {
@@ -161,6 +287,19 @@ impl App {
                     ui.label("Checking engine…");
                 }
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let st = self.upd.lock().unwrap().clone();
+                let busy = matches!(st, UpdState::Checking | UpdState::Working(_));
+                let label = if matches!(st, UpdState::Checking) { "Checking…" } else { "Check for updates" };
+                let mut btn = ui.add_enabled(!busy, egui::Button::new(label));
+                if let UpdState::Failed(msg, false) = &st {
+                    btn = btn.on_hover_text(format!("Last automatic check failed: {msg}"));
+                }
+                if btn.clicked() {
+                    self.start_check(true);
+                }
+                ui.weak(format!("v{}", update::CURRENT_VERSION));
+            });
         });
     }
 
@@ -455,6 +594,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         egui::TopBottomPanel::top("top").show(ctx, |ui| self.top_bar(ui));
+        self.update_banner(ctx);
         egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| self.presets_ui(ui));
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
@@ -479,23 +619,14 @@ impl Drop for App {
     }
 }
 
-/// Start this same executable in background-engine mode.
 fn spawn_engine() -> std::io::Result<()> {
-    let exe = std::env::current_exe()?;
-    std::process::Command::new(exe).arg(crate::ENGINE_FLAG).spawn()?;
-    Ok(())
+    update::spawn_engine()
 }
 
 fn query_engine() -> EngineStatus {
-    let addr: SocketAddr = STATUS_ADDR.parse().unwrap();
-    match TcpStream::connect_timeout(&addr, Duration::from_millis(300)) {
-        Ok(mut s) => {
-            let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
-            let mut msg = String::new();
-            let _ = s.read_to_string(&mut msg);
-            EngineStatus::Running(msg)
-        }
-        Err(_) => EngineStatus::NotRunning,
+    match ipc::send("status") {
+        Some(msg) => EngineStatus::Running(msg),
+        None => EngineStatus::NotRunning,
     }
 }
 

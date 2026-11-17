@@ -13,5 +13,8 @@ No root access is needed. The script installs to `~/.local/bin`, adds "Rust EQ M
 
 Then choose **Rust EQ Max** as the output device in your apps or sound settings. The engine creates this virtual device itself, so no extra driver is needed.
 
+### Updating
+The app updates itself: click **Check for updates** in the settings window, or run `rust-eq-max --update`.
+
 ### Requirement
 PipeWire (`pw-cat`, `pw-cli`, `pw-dump`; package `pipewire-bin` on Debian/Ubuntu or `pipewire-utils` on Fedora) or PulseAudio (`pactl`, `parec`, `pacat`; package `pulseaudio-utils`).
