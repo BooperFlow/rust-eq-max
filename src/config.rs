@@ -103,12 +103,15 @@ pub struct Config {
     /// Gain applied before the filters, in dB. Use negative values to avoid
     /// clipping when boosting.
     pub preamp_db: f32,
-    /// Capture side of the virtual cable (exact name or case-insensitive substring).
-    pub input_device: String,
-    /// Real playback device. Empty = Windows default playback device.
+    /// Playback device whose sound is captured (WASAPI loopback) and run
+    /// through the EQ, usually the virtual cable's "CABLE Input" that apps
+    /// play into. Exact name or case-insensitive substring. Never a microphone.
+    pub capture_device: String,
+    /// Playback device the processed audio is sent to (real speakers or another
+    /// virtual device). Empty = Windows default playback device.
     pub output_device: String,
-    /// Output devices whose name contains this text are never used as the
-    /// engine's output (that would create a feedback loop).
+    /// When the output is "Windows default", devices whose name contains this
+    /// text are skipped (the default is often the virtual cable itself).
     pub loopback_guard: String,
     /// Target buffering between the virtual device and the real device.
     pub latency_ms: u32,
@@ -120,7 +123,7 @@ impl Default for Config {
         Config {
             enabled: true,
             preamp_db: 0.0,
-            input_device: "CABLE Output".into(),
+            capture_device: "CABLE Input".into(),
             output_device: String::new(),
             loopback_guard: "VB-Audio Virtual Cable".into(),
             latency_ms: 40,
@@ -318,7 +321,13 @@ mod tests {
         let c: Config = toml::from_str("preamp_db = -3.0").unwrap();
         assert_eq!(c.preamp_db, -3.0);
         assert_eq!(c.bands.len(), NUM_BANDS);
-        assert_eq!(c.input_device, "CABLE Output");
+        assert_eq!(c.capture_device, "CABLE Input");
+    }
+
+    #[test]
+    fn old_input_device_setting_is_ignored() {
+        let c: Config = toml::from_str("input_device = \"Microphone\"").unwrap();
+        assert_eq!(c.capture_device, "CABLE Input");
     }
 
     #[test]

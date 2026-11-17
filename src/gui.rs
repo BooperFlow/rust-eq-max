@@ -56,7 +56,6 @@ struct App {
     dirty_at: Option<Instant>,
     selected: usize,
     dragging: Option<usize>,
-    inputs: Vec<String>,
     outputs: Vec<String>,
     status: Arc<Mutex<EngineStatus>>,
     presets: Vec<String>,
@@ -94,7 +93,6 @@ impl App {
             dirty_at: None,
             selected: 8,
             dragging: None,
-            inputs: vec![],
             outputs: vec![],
             status,
             presets: config::list_presets(),
@@ -219,10 +217,7 @@ impl App {
 
     fn refresh_devices(&mut self) {
         // Enumerate on a worker thread: WASAPI wants its own COM apartment.
-        if let Ok((i, o)) =
-            thread::spawn(|| (devices::input_names(), devices::output_names())).join()
-        {
-            self.inputs = i;
+        if let Ok(o) = thread::spawn(devices::output_names).join() {
             self.outputs = o;
         }
     }
@@ -314,13 +309,17 @@ impl App {
                     .num_columns(2)
                     .spacing([12.0, 6.0])
                     .show(ui, |ui| {
-                        ui.label("Virtual device (capture side)");
-                        egui::ComboBox::from_id_salt("in_dev")
+                        ui.label("Capture sound played into")
+                            .on_hover_text(
+                                "A playback device. Apps play into it and Rust EQ Max records \
+                                 what it plays (loopback), never a microphone.",
+                            );
+                        egui::ComboBox::from_id_salt("cap_dev")
                             .width(420.0)
-                            .selected_text(self.cfg.input_device.clone())
+                            .selected_text(self.cfg.capture_device.clone())
                             .show_ui(ui, |ui| {
-                                for n in &self.inputs {
-                                    ui.selectable_value(&mut self.cfg.input_device, n.clone(), n.as_str());
+                                for n in &self.outputs {
+                                    ui.selectable_value(&mut self.cfg.capture_device, n.clone(), n.as_str());
                                 }
                             });
                         ui.end_row();
@@ -331,6 +330,7 @@ impl App {
                         } else {
                             self.cfg.output_device.clone()
                         };
+                        let capture = self.cfg.capture_device.clone();
                         egui::ComboBox::from_id_salt("out_dev")
                             .width(420.0)
                             .selected_text(sel)
@@ -340,8 +340,9 @@ impl App {
                                     String::new(),
                                     "Windows default (real device)",
                                 );
+                                // Everything except the captured device (feedback loop).
                                 for n in &self.outputs {
-                                    if !devices::is_guarded(n, &self.cfg.loopback_guard) {
+                                    if *n != capture {
                                         ui.selectable_value(
                                             &mut self.cfg.output_device,
                                             n.clone(),
@@ -350,6 +351,11 @@ impl App {
                                     }
                                 }
                             });
+                        if !self.cfg.output_device.is_empty()
+                            && self.cfg.output_device == self.cfg.capture_device
+                        {
+                            self.cfg.output_device.clear();
+                        }
                         ui.end_row();
 
                         ui.label("Latency");
@@ -361,8 +367,8 @@ impl App {
                         self.refresh_devices();
                     }
                     ui.weak(
-                        "In your apps (or Windows Sound settings) choose the virtual cable's \
-                         playback device — e.g. \"CABLE Input\" or whatever you renamed it to.",
+                        "In your apps (or Windows Sound settings) choose the captured playback \
+                         device as output, e.g. \"CABLE Input\" or whatever you renamed it to.",
                     );
                 });
             });

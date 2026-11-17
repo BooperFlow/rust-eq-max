@@ -23,13 +23,6 @@ fn named<I: Iterator<Item = cpal::Device>>(it: I) -> (Vec<String>, Vec<cpal::Dev
     it.filter_map(|d| d.name().ok().map(|n| (n, d))).unzip()
 }
 
-pub fn input_names() -> Vec<String> {
-    cpal::default_host()
-        .input_devices()
-        .map(|it| named(it).0)
-        .unwrap_or_default()
-}
-
 pub fn output_names() -> Vec<String> {
     cpal::default_host()
         .output_devices()
@@ -41,45 +34,55 @@ pub fn default_output_name(host: &cpal::Host) -> Option<String> {
     host.default_output_device().and_then(|d| d.name().ok())
 }
 
-/// Find the capture side of the virtual cable.
-pub fn find_input(host: &cpal::Host, wanted: &str) -> Result<(String, cpal::Device), String> {
-    let (names, devs) = named(host.input_devices().map_err(|e| e.to_string())?);
+/// Find the playback device to capture with WASAPI loopback. Only playback
+/// (render) devices are searched, so a microphone is never picked.
+pub fn find_capture(host: &cpal::Host, wanted: &str) -> Result<(String, cpal::Device), String> {
+    let (names, devs) = named(host.output_devices().map_err(|e| e.to_string())?);
     let i = pick(&names, wanted).ok_or_else(|| {
-        format!(
-            "virtual capture device '{wanted}' not found (is VB-Audio Virtual Cable installed?)"
-        )
+        if wanted.trim().is_empty() {
+            "no playback device selected to capture from".to_string()
+        } else {
+            format!("playback device '{wanted}' to capture from not found (is VB-Audio Virtual Cable installed?)")
+        }
     })?;
     Ok((names[i].clone(), devs.into_iter().nth(i).unwrap()))
 }
 
-/// Find the real playback device, never returning the virtual cable itself.
-pub fn find_output(host: &cpal::Host, cfg: &Config) -> Result<(String, cpal::Device), String> {
+/// Find the playback device to send processed audio to. It is never the
+/// captured device itself (that would be a feedback loop). An explicitly chosen
+/// device may be a virtual one; "Windows default" skips `loopback_guard` devices.
+pub fn find_output(
+    host: &cpal::Host,
+    cfg: &Config,
+    capture: &str,
+) -> Result<(String, cpal::Device), String> {
     let (names, devs) = named(host.output_devices().map_err(|e| e.to_string())?);
     let guard = &cfg.loopback_guard;
     let take = |i: usize, devs: Vec<cpal::Device>| (names[i].clone(), devs.into_iter().nth(i).unwrap());
+    let usable = |n: &str| n != capture && !is_guarded(n, guard);
 
     if let Some(i) = pick(&names, &cfg.output_device) {
-        if is_guarded(&names[i], guard) {
+        if names[i] == capture {
             return Err(format!(
-                "refusing to play into '{}': it is the virtual device (feedback loop)",
+                "'{}' is both the captured and the output device (feedback loop): pick another output",
                 names[i]
             ));
         }
         return Ok(take(i, devs));
     }
-    // Configured device missing (e.g. headphones unplugged) or "system default".
+    // Configured device missing (e.g. headphones unplugged) or "Windows default".
     if let Some(dn) = default_output_name(host) {
-        if !is_guarded(&dn, guard) {
+        if usable(&dn) {
             if let Some(i) = names.iter().position(|n| *n == dn) {
                 return Ok(take(i, devs));
             }
         }
     }
-    // Default is the virtual cable (common: user made it the default) – use
-    // the first real device instead.
+    // The default is the virtual cable (common: user made it the default) or
+    // the captured device: use the first other real device instead.
     let i = names
         .iter()
-        .position(|n| !is_guarded(n, guard))
-        .ok_or("no real output device found")?;
+        .position(|n| usable(n))
+        .ok_or("no other playback device to send the audio to")?;
     Ok(take(i, devs))
 }

@@ -1,5 +1,6 @@
-//! Rust EQ Max engine: captures audio that applications play into the virtual
-//! device, applies the 16-band EQ and plays it on the real output device.
+//! Rust EQ Max engine: captures what applications play into a playback device
+//! (the virtual cable, via WASAPI loopback), applies the 16-band EQ and plays
+//! it on another playback device.
 //! Runs windowless in the background; hot-reloads %APPDATA%\rust-eq-max\config.toml.
 
 
@@ -67,7 +68,7 @@ pub fn run() {
             mtime = m;
             match Config::load(&path) {
                 Ok(new) => {
-                    let restart = new.input_device != cfg.input_device
+                    let restart = new.capture_device != cfg.capture_device
                         || new.output_device != cfg.output_device
                         || new.loopback_guard != cfg.loopback_guard
                         || new.latency_ms != cfg.latency_ms;
@@ -95,7 +96,9 @@ pub fn run() {
             let default_changed = cfg.output_device.is_empty()
                 && engine.as_ref().is_some_and(|e| {
                     devices::default_output_name(&cpal::default_host()).is_some_and(|dn| {
-                        dn != e.out_name && !devices::is_guarded(&dn, &cfg.loopback_guard)
+                        dn != e.out_name
+                            && dn != e.in_name
+                            && !devices::is_guarded(&dn, &cfg.loopback_guard)
                     })
                 });
             if default_changed {
@@ -154,6 +157,7 @@ struct Engine {
     design: Arc<ArcSwap<EqDesign>>,
     out_rate: f64,
     failed: Arc<AtomicBool>,
+    in_name: String,
     out_name: String,
     description: String,
 }
@@ -165,10 +169,12 @@ impl Engine {
 
     fn start(cfg: &Config) -> Result<Engine, String> {
         let host = cpal::default_host();
-        let (in_name, in_dev) = devices::find_input(&host, &cfg.input_device)?;
-        let (out_name, out_dev) = devices::find_output(&host, cfg)?;
+        let (in_name, in_dev) = devices::find_capture(&host, &cfg.capture_device)?;
+        let (out_name, out_dev) = devices::find_output(&host, cfg, &in_name)?;
 
-        let in_sc = in_dev.default_input_config().map_err(|e| e.to_string())?;
+        // Loopback capture of a playback device uses that device's mix format;
+        // cpal enables AUDCLNT_STREAMFLAGS_LOOPBACK for input streams on render devices.
+        let in_sc = in_dev.default_output_config().map_err(|e| e.to_string())?;
         let out_sc = out_dev.default_output_config().map_err(|e| e.to_string())?;
         let in_cfg: cpal::StreamConfig = in_sc.config();
         let out_cfg: cpal::StreamConfig = out_sc.config();
@@ -230,6 +236,7 @@ impl Engine {
             design,
             out_rate,
             failed,
+            in_name: in_name.clone(),
             out_name,
             description,
         })

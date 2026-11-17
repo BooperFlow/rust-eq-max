@@ -1,6 +1,6 @@
 [package]
 name = "rust-eq-max"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "16-band parametric system equalizer for Windows (virtual output device + Rust DSP engine)"
 license = "MIT"

@@ -8,9 +8,13 @@ browser, a game, or Windows itself) can play into it. The audio is run through a
 16-band parametric EQ and played on your real speakers or headphones.
 
 ```
- App ──► "Equalizer" playback device ──► rust-eq-max.exe --engine ──► your speakers
-         (VB-Audio Virtual Cable)        16-band EQ (Rust)        / headphones
+ App ──► "Equalizer" playback device ══► rust-eq-max.exe --engine ──► your speakers
+         (VB-Audio "CABLE Input")  loopback  16-band EQ (Rust)       / headphones
 ```
+
+The engine captures a **playback (output) device** with WASAPI loopback,
+meaning it records what is being played into it. Microphones and other
+recording devices are never used.
 
 ## Why a virtual cable?
 
@@ -57,8 +61,15 @@ audio processing and configuration is done in Rust.
   frequency, gain, Q, and on/off.
 - **Preamp / Auto preamp:** lower the overall level so boosts don't clip.
 - **Presets:** save, load and delete.
-- **Devices:** choose the virtual capture device, the real output device, and
-  the latency (default 40 ms).
+- **Devices:**
+  - *Capture sound played into*: the playback device to capture. The default is
+    "CABLE Input", the virtual device your apps play into. Only playback devices
+    are listed.
+  - *Send processed audio to*: any other playback device. This can be your real
+    speakers or headphones, or another virtual device (for example, to feed the
+    EQ'd sound to a streaming or recording app). The captured device itself is
+    never offered, because that would loop the sound back on itself.
+  - *Latency*: buffering between the two devices (default 40 ms).
 
 Every change is saved to `%APPDATA%\rust-eq-max\config.toml` and the engine applies
 it within about 250 ms. You can also edit that file by hand:
@@ -66,8 +77,8 @@ it within about 250 ms. You can also edit that file by hand:
 ```toml
 enabled = true
 preamp_db = -4.0
-input_device = "CABLE Output"          # capture side of the cable (substring match)
-output_device = ""                     # "" = Windows default (never the cable)
+capture_device = "CABLE Input"         # playback device to capture via loopback (substring match)
+output_device = ""                     # "" = Windows default (skips the cable)
 loopback_guard = "VB-Audio Virtual Cable"
 latency_ms = 40
 
@@ -125,7 +136,8 @@ in `Cargo.toml` first, because the tag has to match it.
 
 ## How the engine works
 
-- WASAPI shared mode (through `cpal`) on both sides. It uses each device's
+- WASAPI shared mode (through `cpal`) on both sides. The capture side is a
+  loopback stream on a playback device. It uses each device's
   native format, so 44.1/48/96 kHz and f32/i16/i32 all work.
 - Lock-free ring buffer between capture and playback. An adaptive linear
   resampler handles different sample rates and keeps clock drift in check by
@@ -143,7 +155,7 @@ in `Cargo.toml` first, because the tag has to match it.
 
 | Symptom | Fix |
 |---|---|
-| "virtual capture device 'CABLE Output' not found" | VB-Cable is not installed, or you haven't rebooted after installing it. |
+| "playback device 'CABLE Input' to capture from not found" | VB-Cable is not installed, or you haven't rebooted after installing it. |
 | No sound | In settings, check that "Send processed audio to" is your real device, then check the engine log. |
-| Crackles | Raise the latency to 60–100 ms. Set the CABLE Input and CABLE Output formats (Properties → Advanced) to the same rate as your speakers. |
+| Crackles | Raise the latency to 60–100 ms. Set the CABLE Input format (Properties → Advanced) to the same rate as your speakers. |
 | Distortion when boosting | Click **Auto preamp**. |
