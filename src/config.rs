@@ -121,6 +121,11 @@ pub struct Config {
     /// Direct mode: set while the window is closed with `stop_on_close`; the
     /// audio filter then passes sound through untouched.
     pub paused: bool,
+    /// Auto gain: make quiet sound louder and loud sound quieter. Works with
+    /// the EQ on or off.
+    pub autogain: bool,
+    /// Loudness auto gain aims for, in dB RMS (-30 .. -6).
+    pub autogain_target_db: f32,
     pub bands: Vec<Band>,
 }
 
@@ -135,6 +140,8 @@ impl Default for Config {
             latency_ms: 40,
             stop_on_close: false,
             paused: false,
+            autogain: false,
+            autogain_target_db: -18.0,
             bands: default_bands(),
         }
     }
@@ -155,6 +162,7 @@ impl Config {
         }
         self.preamp_db = sanitize(self.preamp_db, 0.0).clamp(-40.0, 20.0);
         self.latency_ms = self.latency_ms.clamp(10, 1000);
+        self.autogain_target_db = sanitize(self.autogain_target_db, -18.0).clamp(-30.0, -6.0);
     }
 
     pub fn load(path: &Path) -> Result<Config, String> {

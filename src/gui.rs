@@ -548,6 +548,17 @@ impl App {
                 self.cfg.preamp_db = 0.0;
             }
         });
+        ui.horizontal(|ui| {
+            ui.toggle_value(&mut self.cfg.autogain, "Auto gain").on_hover_text(
+                "Evens out the volume: quiet sound gets louder (up to +20 dB) and loud sound \
+                 quieter. Works with the EQ on or off.",
+            );
+            ui.add_enabled_ui(self.cfg.autogain, |ui| {
+                ui.label("Target");
+                ui.add(Slider::new(&mut self.cfg.autogain_target_db, -30.0..=-6.0).step_by(1.0).suffix(" dB"))
+                    .on_hover_text("Loudness to aim for. Higher = louder overall.");
+            });
+        });
         ui.add_space(4.0);
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal(|ui| {

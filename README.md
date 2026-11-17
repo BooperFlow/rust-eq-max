@@ -94,6 +94,7 @@ audio processing and configuration is done in Rust.
 - **Band editor:** type (peaking, low/high shelf, low/high pass, notch),
   frequency, gain, Q, and on/off.
 - **Preamp / Auto preamp:** lower the overall level so boosts don't clip.
+- **Auto gain:** evens out the volume: quiet sound gets louder (up to +20 dB) and loud sound quieter, with a limiter against clipping. Works with the EQ on or off. **Target** sets the loudness it aims for.
 - **Presets:** save, load and delete.
 - **Tray icon:** while Rust EQ Max runs in the background, its icon sits in
   the notification area (bottom right; it may be under the ^ arrow). Closing
@@ -124,6 +125,8 @@ it within about 250 ms. You can also edit that file by hand:
 ```toml
 enabled = true
 preamp_db = -4.0
+autogain = false            # Auto gain on/off (works with the EQ off too)
+autogain_target_db = -18.0  # loudness it aims for, -30 .. -6
 capture_device = "CABLE Input"         # playback device to capture via loopback (substring match)
 output_device = ""                     # "" = Windows default (skips the cable)
 loopback_guard = "VB-Audio Virtual Cable"
