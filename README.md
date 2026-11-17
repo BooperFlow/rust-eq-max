@@ -1,1 +1,117 @@
-# rust-eq-max
+# Rust EQ Max — 16-band system equalizer for Windows
+
+Rust EQ Max shows up as its own **output device** in Windows. Any app (Spotify, a
+browser, a game, or Windows itself) can play into it. The audio is run through a
+16-band parametric EQ and played on your real speakers or headphones.
+
+```
+ App ──► "Equalizer" playback device ──► rust-eq-max.exe --engine ──► your speakers
+         (VB-Audio Virtual Cable)        16-band EQ (Rust)        / headphones
+```
+
+## Why a virtual cable?
+
+Windows only lets a **kernel-mode audio driver** create new audio devices, and
+that driver must be signed by Microsoft. Audio miniport drivers can't
+realistically be written in Rust and released without a paid EV certificate.
+Rust EQ Max uses the free, already-signed
+[VB-Audio Virtual Cable](https://vb-audio.com/Cable/) driver as the device. All
+audio processing and configuration is done in Rust.
+
+## Install
+
+1. Install **VB-Audio Virtual Cable**: download it, extract it, run
+   `VBCABLE_Setup_x64.exe` *as administrator*, then reboot. (The Rust EQ Max
+   installer reminds you if it is missing.)
+2. Run `rust-eq-max-Setup-x.y.z.exe`. It installs a single program, `rust-eq-max.exe`,
+   which runs in two modes:
+   - `rust-eq-max.exe` opens the settings window ("Rust EQ Max Settings" in the Start
+     menu). If the engine isn't running, it starts it.
+   - `rust-eq-max.exe --engine` runs the windowless audio engine. This is what
+     starts at sign-in. It keeps running after you close the settings window,
+     and only one engine runs at a time.
+3. **Optional but recommended:** name the device "Equalizer". Open *Sound
+   settings → More sound settings → Playback*, right-click **CABLE Input** →
+   *Properties*, and change the name to `Equalizer`.
+
+## Use
+
+- **One app:** in the app's audio settings, pick **Equalizer** (CABLE Input) as
+  the output device.
+- **Per app from Windows:** *Settings → System → Sound → Volume mixer*, then set
+  an app's output device to *Equalizer*.
+- **Everything:** make *Equalizer* the default playback device. The engine never
+  plays into the cable itself. When the default device is the cable, it sends
+  audio to your first real device, or to the one you picked in the settings.
+
+## Settings app
+
+- **Response curve:** drag the numbered handles to change frequency and gain.
+  Scroll over the curve to change the selected band's Q.
+- **16 vertical sliders:** set each band's gain. Click a frequency label to
+  select that band.
+- **Band editor:** type (peaking, low/high shelf, low/high pass, notch),
+  frequency, gain, Q, and on/off.
+- **Preamp / Auto preamp:** lower the overall level so boosts don't clip.
+- **Presets:** save, load and delete.
+- **Devices:** choose the virtual capture device, the real output device, and
+  the latency (default 40 ms).
+
+Every change is saved to `%APPDATA%\rust-eq-max\config.toml` and the engine applies
+it within about 250 ms. You can also edit that file by hand:
+
+```toml
+enabled = true
+preamp_db = -4.0
+input_device = "CABLE Output"          # capture side of the cable (substring match)
+output_device = ""                     # "" = Windows default (never the cable)
+loopback_guard = "VB-Audio Virtual Cable"
+latency_ms = 40
+
+[[bands]]
+enabled = true
+type = "low_shelf"     # peaking | low_shelf | high_shelf | low_pass | high_pass | notch
+freq = 80.0
+gain_db = 4.0
+q = 0.7
+# ... 16 [[bands]] in total
+```
+
+Presets are stored in `%APPDATA%\rust-eq-max\presets\`. The engine log is
+`%APPDATA%\rust-eq-max\engine.log`.
+
+## Build
+
+On Windows (Rust MSVC toolchain plus Inno Setup 6):
+
+```powershell
+.\build.ps1          # runs tests, builds release binaries, writes dist\rust-eq-max-Setup-0.1.0.exe
+```
+
+The GitHub Actions workflow in `.github/workflows/windows.yml` does the same and
+uploads the installer as a build artifact.
+
+## How the engine works
+
+- WASAPI shared mode (through `cpal`) on both sides. It uses each device's
+  native format, so 44.1/48/96 kHz and f32/i16/i32 all work.
+- Lock-free ring buffer between capture and playback. An adaptive linear
+  resampler handles different sample rates and keeps clock drift in check by
+  changing speed by at most 0.3 %.
+- RBJ-cookbook biquads with f64 state, in transposed direct form II. Bands set
+  to 0 dB are skipped completely.
+- Coefficients are swapped atomically (`arc-swap`), so there are no locks in the
+  audio callback.
+- Reconnects automatically when a device is unplugged or the Windows default
+  device changes.
+- Single instance. The settings app reads the engine's status over
+  `127.0.0.1:47613`.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| "virtual capture device 'CABLE Output' not found" | VB-Cable is not installed, or you haven't rebooted after installing it. |
+| No sound | In settings, check that "Send processed audio to" is your real device, then check the engine log. |
+| Crackles | Raise the latency to 60–100 ms. Set the CABLE Input and CABLE Output formats (Properties → Advanced) to the same rate as your speakers. |
+| Distortion when boosting | Click **Auto preamp**. |

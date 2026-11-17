@@ -1,0 +1,28 @@
+[package]
+name = "rust-eq-max"
+version = "0.1.0"
+edition = "2021"
+description = "16-band parametric system equalizer for Windows (virtual output device + Rust DSP engine)"
+license = "MIT"
+
+[lib]
+name = "rust_eq_max"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rust-eq-max"
+path = "src/main.rs"
+
+[dependencies]
+cpal = "0.15"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+arc-swap = "1"
+ringbuf = "0.4"
+eframe = "0.29"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

@@ -1,0 +1,8 @@
+16-band parametric system equalizer for Windows, written in Rust.
+
+### Downloads
+- **rust-eq-max-Setup-x.y.z.exe**: the installer (recommended). It adds Start-menu shortcuts and starts the engine when you sign in.
+- **rust-eq-max-x.y.z-portable.exe**: a single exe with no installer. Run it to open the settings window, which also starts the engine. Use `--engine` to run only the background engine.
+
+### Requirement
+Install the free **[VB-Audio Virtual Cable](https://vb-audio.com/Cable/)** driver first (run its setup as administrator, then reboot). It provides the "Equalizer" output device that you select in your apps. See the README for setup details.
