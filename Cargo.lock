@@ -2569,7 +2569,7 @@ dependencies = [
 
 [[package]]
 name = "rust-eq-max"
-version = "0.0.9"
+version = "0.4.0"
 dependencies = [
  "arc-swap",
  "eframe",

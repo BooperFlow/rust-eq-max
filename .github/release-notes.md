@@ -1,5 +1,8 @@
 **Linux build.** 16-band parametric system equalizer, written in Rust. Windows builds are the `v*` releases.
 
+### What's new in 0.4.0
+- New setting **Turn off the EQ when this window is closed** (off by default). When ticked, closing the window stops the engine and removes the Rust EQ Max device (apps fall back to your real output), and nothing starts at login; opening the app turns it back on.
+
 ### Download
 - **rust-eq-max-x.y.z-linux-x86_64.tar.gz**: the program plus install and uninstall scripts. It needs glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch).
 

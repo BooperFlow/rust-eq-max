@@ -22,7 +22,11 @@ const FRAME_BYTES: usize = CHANNELS * 4;
 /// Frames written to the playback process per block (5 ms).
 const BLOCK_FRAMES: usize = SAMPLE_RATE as usize / 200;
 
-pub fn run() {
+pub fn run(started_by_app: bool) {
+    if !started_by_app && Config::load_or_default().stop_on_close {
+        log_line("\"Turn off when the window is closed\" is on: not starting in the background");
+        return;
+    }
     // Single instance + status endpoint for the GUI.
     let listener = match TcpListener::bind(STATUS_ADDR) {
         Ok(l) => l,

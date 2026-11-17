@@ -120,6 +120,9 @@ pub struct Config {
     pub output_device: String,
     /// Target buffering between the virtual device and the real device.
     pub latency_ms: u32,
+    /// Turn the EQ off when the settings window is closed: stop the engine,
+    /// remove the virtual device and don't start in the background at login.
+    pub stop_on_close: bool,
     pub bands: Vec<Band>,
 }
 
@@ -132,6 +135,7 @@ impl Default for Config {
             virtual_sink_description: "Rust EQ Max".into(),
             output_device: String::new(),
             latency_ms: 40,
+            stop_on_close: false,
             bands: default_bands(),
         }
     }

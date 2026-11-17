@@ -592,6 +592,20 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Window closed: save, and turn the EQ off if the user asked for that.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let _ = self.cfg.save(&config::config_path());
+        if self.cfg.stop_on_close {
+            ipc::stop_engine(Duration::from_secs(3));
+            // Without the virtual device, PipeWire/PulseAudio moves its apps
+            // to the real output instead of leaving them silent. It is
+            // recreated (and becomes the default again, if it was) next time.
+            if let Ok(b) = Backend::detect() {
+                let _ = b.remove_virtual_sink(&self.cfg.virtual_sink);
+            }
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         egui::TopBottomPanel::top("top").show(ctx, |ui| self.top_bar(ui));
         self.update_banner(ctx);
@@ -599,6 +613,13 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 self.devices_ui(ui);
+                ui.checkbox(&mut self.cfg.stop_on_close, "Turn off the EQ when this window is closed")
+                    .on_hover_text(
+                        "When this window is closed, the engine stops, the Rust EQ Max device \
+                         is removed (apps move to your real output) and nothing starts at \
+                         login; opening Rust EQ Max turns it all back on. When unticked, \
+                         the EQ keeps running in the background.",
+                    );
                 ui.separator();
                 self.plot_ui(ui);
                 ui.add_space(6.0);

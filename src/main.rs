@@ -14,6 +14,9 @@ pub const ENGINE_FLAG: &str = "--engine";
 pub const UPDATE_FLAG: &str = "--update";
 /// Removes the virtual output device (used by the uninstaller).
 pub const REMOVE_FLAG: &str = "--remove-virtual-device";
+/// Engine started by the app (window / updater) rather than by the login
+/// autostart, which is skipped when "Turn off when closed" is set.
+pub const FROM_APP_FLAG: &str = "--from-app";
 
 fn main() {
     update::cleanup_after_update();
@@ -33,7 +36,7 @@ fn main() {
             std::process::exit(1);
         }
     } else if has(ENGINE_FLAG) {
-        engine::run();
+        engine::run(has(FROM_APP_FLAG));
     } else if let Err(e) = gui::run() {
         rust_eq_max::config::log_line(&format!("settings window failed: {e}"));
         std::process::exit(1);

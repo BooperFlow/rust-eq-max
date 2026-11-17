@@ -75,6 +75,11 @@ In the settings window:
   frequency, gain, Q, and on/off.
 - **Preamp / Auto preamp:** lower the overall level so boosts don't clip.
 - **Presets:** save, load and delete.
+- **Turn off the EQ when this window is closed:** off by default, so the EQ
+  keeps running in the background. When ticked, closing the window stops the
+  engine and removes the "Rust EQ Max" device, so apps move to your real
+  output. The engine also doesn't start at login. Opening Rust EQ Max turns it
+  all back on.
 - **Devices:** choose the real output device and the latency (default 40 ms).
 
 Every change is saved to `~/.config/rust-eq-max/config.toml` and the engine
