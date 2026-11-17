@@ -113,7 +113,9 @@ fn describe_error(e: ureq::Error) -> String {
 fn asset_name_for(version: &str) -> String {
     #[cfg(windows)]
     {
-        if is_installed() {
+        if cfg!(feature = "direct") {
+            format!("rust-eq-max-{version}-direct.exe")
+        } else if is_installed() {
             format!("rust-eq-max-Setup-{version}.exe")
         } else {
             format!("rust-eq-max-{version}-portable.exe")
@@ -226,7 +228,11 @@ pub fn apply(update: &Update, downloaded: &Path) -> Result<Applied, String> {
     let new_binary = extract_linux_binary(update, downloaded)?;
 
     replace_current_exe(&new_binary)?;
-    restart_engine()?;
+    // Direct mode has no engine process; the new window offers to reinstall
+    // the audio filter (needs admin) when its version changed.
+    if !cfg!(feature = "direct") {
+        restart_engine()?;
+    }
     Ok(Applied::Replaced)
 }
 

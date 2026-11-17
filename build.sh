@@ -9,10 +9,15 @@ TARGET=x86_64-pc-windows-gnu
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
 
 cargo build --release --target "$TARGET"
+cargo build --release --target "$TARGET" -p rust-eq-max-apo
+RUST_EQ_MAX_APO_DLL="$PWD/target/$TARGET/release/rust_eq_max_apo.dll" \
+    cargo build --release --target "$TARGET" --features direct --target-dir target/direct
 
 mkdir -p dist
 cp "target/$TARGET/release/rust-eq-max.exe" "dist/rust-eq-max-$VERSION-portable.exe"
+cp "target/direct/$TARGET/release/rust-eq-max.exe" "dist/rust-eq-max-$VERSION-direct.exe"
 echo "Portable exe: dist/rust-eq-max-$VERSION-portable.exe"
+echo "Direct exe (no VB-Cable): dist/rust-eq-max-$VERSION-direct.exe"
 
 ISCC="${WINEPREFIX:-$HOME/.wine}/drive_c/Program Files (x86)/Inno Setup 6/ISCC.exe"
 if command -v wine >/dev/null && [ -f "$ISCC" ]; then

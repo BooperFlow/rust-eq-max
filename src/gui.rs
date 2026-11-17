@@ -12,6 +12,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "direct")]
+#[path = "gui_direct.rs"]
+mod direct_ui;
+
+/// Direct build: the EQ runs inside the Windows audio engine, no engine process.
+const DIRECT: bool = cfg!(feature = "direct");
+
 const PLOT_FS: f64 = 48000.0;
 const F_MIN: f64 = 20.0;
 const F_MAX: f64 = 20000.0;
@@ -63,6 +70,8 @@ struct App {
     message: String,
     upd: Arc<Mutex<UpdState>>,
     ctx: egui::Context,
+    #[cfg(feature = "direct")]
+    direct: direct_ui::DirectState,
 }
 
 impl App {
@@ -71,13 +80,13 @@ impl App {
         // Opening the settings window also makes sure the engine is running.
         // (If one already runs, the new one exits immediately: single instance.)
         let mut message = String::new();
-        if matches!(query_engine(), EngineStatus::NotRunning) {
+        if !DIRECT && matches!(query_engine(), EngineStatus::NotRunning) {
             if let Err(e) = spawn_engine() {
                 message = format!("Could not start engine: {e}");
             }
         }
         let status = Arc::new(Mutex::new(EngineStatus::Unknown));
-        {
+        if !DIRECT {
             let status = status.clone();
             let ctx = ctx.clone();
             thread::spawn(move || loop {
@@ -99,6 +108,8 @@ impl App {
             preset_name: String::new(),
             message,
             upd: Arc::new(Mutex::new(UpdState::Idle)),
+            #[cfg(feature = "direct")]
+            direct: direct_ui::DirectState::new(&ctx),
             ctx,
         };
         app.refresh_devices();
@@ -269,22 +280,10 @@ impl App {
         ui.horizontal(|ui| {
             ui.heading("Rust EQ Max");
             ui.separator();
-            let st = self.status.lock().unwrap().clone();
-            match st {
-                EngineStatus::Running(s) => {
-                    ui.colored_label(Color32::from_rgb(80, 190, 120), "Engine running:");
-                    ui.label(s);
-                }
-                EngineStatus::NotRunning => {
-                    ui.colored_label(Color32::from_rgb(225, 85, 75), "Engine not running");
-                    if ui.button("Start engine").clicked() {
-                        self.start_engine();
-                    }
-                }
-                EngineStatus::Unknown => {
-                    ui.label("Checking engine…");
-                }
-            }
+            #[cfg(feature = "direct")]
+            self.direct_status_ui(ui);
+            #[cfg(not(feature = "direct"))]
+            self.engine_status_ui(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let st = self.upd.lock().unwrap().clone();
                 let busy = matches!(st, UpdState::Checking | UpdState::Working(_));
@@ -301,6 +300,27 @@ impl App {
         });
     }
 
+    #[cfg_attr(feature = "direct", allow(dead_code))]
+    fn engine_status_ui(&mut self, ui: &mut egui::Ui) {
+        let st = self.status.lock().unwrap().clone();
+        match st {
+            EngineStatus::Running(s) => {
+                ui.colored_label(Color32::from_rgb(80, 190, 120), "Engine running:");
+                ui.label(s);
+            }
+            EngineStatus::NotRunning => {
+                ui.colored_label(Color32::from_rgb(225, 85, 75), "Engine not running");
+                if ui.button("Start engine").clicked() {
+                    self.start_engine();
+                }
+            }
+            EngineStatus::Unknown => {
+                ui.label("Checking engine…");
+            }
+        }
+    }
+
+    #[cfg_attr(feature = "direct", allow(dead_code))]
     fn devices_ui(&mut self, ui: &mut egui::Ui) {
         egui::CollapsingHeader::new("Devices")
             .default_open(true)
@@ -604,9 +624,14 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         egui::TopBottomPanel::top("top").show(ctx, |ui| self.top_bar(ui));
         self.update_banner(ctx);
+        #[cfg(feature = "direct")]
+        self.direct_banner(ctx);
         egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| self.presets_ui(ui));
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
+                #[cfg(feature = "direct")]
+                self.direct_devices_ui(ui);
+                #[cfg(not(feature = "direct"))]
                 self.devices_ui(ui);
                 ui.separator();
                 self.plot_ui(ui);

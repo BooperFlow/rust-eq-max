@@ -3,6 +3,10 @@
 //!   rust-eq-max.exe            settings window (also starts the engine if needed)
 //!   rust-eq-max.exe --engine   windowless background audio engine (autostart)
 //!   rust-eq-max.exe --update   update to the newest release (result goes to engine.log)
+//!
+//! Direct build (`--features direct`, no VB-Cable), run elevated by the window:
+//!   rust-eq-max.exe --direct-apply {guid},{guid}   put the EQ on these playback devices
+//!   rust-eq-max.exe --direct-uninstall             remove the audio filter from Windows
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -19,6 +23,29 @@ fn main() {
     update::cleanup_after_update();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |flag: &str| args.iter().any(|a| a == flag);
+    #[cfg(all(windows, feature = "direct"))]
+    {
+        use rust_eq_max::direct;
+        let pos = |flag: &str| args.iter().position(|a| a == flag);
+        let result = if let Some(i) = pos(direct::APPLY_FLAG) {
+            let ids: Vec<String> = args
+                .get(i + 1)
+                .map(|l| l.split(',').filter(|s| !s.is_empty()).map(String::from).collect())
+                .unwrap_or_default();
+            Some(direct::apply(&ids))
+        } else if pos(direct::UNINSTALL_FLAG).is_some() {
+            Some(direct::uninstall())
+        } else {
+            None
+        };
+        if let Some(r) = result {
+            if let Err(e) = r {
+                say(&format!("error: {e}"));
+                std::process::exit(1);
+            }
+            return;
+        }
+    }
     if has(UPDATE_FLAG) {
         if let Err(e) = cli_update() {
             say(&format!("update failed: {e}"));
@@ -48,7 +75,7 @@ fn cli_update() -> Result<(), String> {
     let path = update::download(&u, &|_, _| {})?;
     match update::apply(&u, &path)? {
         update::Applied::InstallerStarted => say("installer started"),
-        update::Applied::Replaced => say(&format!("updated to v{}; engine restarted", u.version)),
+        update::Applied::Replaced => say(&format!("updated to v{}", u.version)),
     }
     Ok(())
 }

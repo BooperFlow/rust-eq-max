@@ -2,7 +2,7 @@ name: windows
 
 # Every push builds and tests on Windows and uploads the installer as a
 # workflow artifact. Pushing a tag like v0.1.0 also publishes a GitHub Release
-# with the installer and a portable exe attached.
+# with the installer, the portable exe and the Direct exe (no VB-Cable) attached.
 
 on:
   push:
@@ -33,11 +33,22 @@ jobs:
             throw "Tag $env:GITHUB_REF_NAME does not match Cargo.toml version $v"
           }
 
+      - name: Build the APO (audio filter DLL for the Direct exe)
+        run: |
+          cargo build --release -p rust-eq-max-apo
+          "RUST_EQ_MAX_APO_DLL=$PWD\target\release\rust_eq_max_apo.dll" >> $env:GITHUB_ENV
+
       - name: Test
-        run: cargo test --release
+        run: |
+          cargo test --release --workspace
+          if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+          cargo test --release --features direct --lib
+          if ($LASTEXITCODE -ne 0) { throw "direct tests failed" }
 
       - name: Build
-        run: cargo build --release
+        run: |
+          cargo build --release
+          cargo build --release --features direct --target-dir target\direct
 
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
@@ -47,6 +58,7 @@ jobs:
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" installer\rust-eq-max.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
           Copy-Item target\release\rust-eq-max.exe "dist\rust-eq-max-$env:VERSION-portable.exe"
+          Copy-Item target\direct\release\rust-eq-max.exe "dist\rust-eq-max-$env:VERSION-direct.exe"
 
       - uses: actions/upload-artifact@v4
         with:

@@ -2832,7 +2832,7 @@ dependencies = [
 
 [[package]]
 name = "rust-eq-max"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "arc-swap",
  "cpal",
@@ -2841,6 +2841,18 @@ dependencies = [
  "serde",
  "toml",
  "ureq",
+ "windows 0.58.0",
+]
+
+[[package]]
+name = "rust-eq-max-apo"
+version = "0.3.0"
+dependencies = [
+ "arc-swap",
+ "serde",
+ "toml",
+ "windows 0.58.0",
+ "windows-core 0.58.0",
 ]
 
 [[package]]

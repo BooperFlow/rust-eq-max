@@ -16,6 +16,40 @@ The engine captures a **playback (output) device** with WASAPI loopback,
 meaning it records what is being played into it. Microphones and other
 recording devices are never used.
 
+## Two ways to use it
+
+| | **Direct** (`rust-eq-max-x.y.z-direct.exe`) | **Virtual cable** (installer or portable exe) |
+|---|---|---|
+| Needs other software | No. One exe, nothing else to install. | VB-Audio Virtual Cable |
+| How it works | The EQ runs inside Windows' own audio engine on the playback devices you tick | Apps play into a separate "Equalizer" device, the engine plays it on your speakers |
+| What gets the EQ | Everything played on the ticked devices | Only apps (or Windows) set to output to the virtual device |
+| Separate output device to pick in apps | No | Yes |
+| Admin rights | Once, when you turn the EQ on or off for a device | To install VB-Cable |
+| Extra latency | None | About 40 ms (adjustable) |
+
+### Direct mode
+
+1. Download `rust-eq-max-x.y.z-direct.exe` from the releases and run it. It's
+   portable, so keep it wherever you like.
+2. Under **Devices**, tick your speakers or headphones and click **Apply
+   (admin)**. Windows asks for permission, and the sound stops for a second
+   while Windows Audio restarts.
+3. Adjust the EQ. Changes apply live, even after you close the window, and
+   stay on after a reboot.
+
+How it works: the exe contains a small Rust audio filter, an *APO (audio
+processing object)*, the same mechanism sound-card drivers use for their
+effects. Applying writes it to `C:\Program Files\rust-eq-max\` and attaches it to
+the ticked devices. The device's original effect setting is backed up and
+restored when you untick it. **Remove from Windows…** takes everything out
+again. Settings live in `C:\ProgramData\rust-eq-max\config.toml`, because the
+Windows audio engine can't read your user folder.
+
+While the EQ is on for a device, it replaces that device's own sound
+enhancements (for example Realtek, Dolby or Waves effects) in the slot it
+uses. After a sound driver update, Windows may reset the device. If that
+happens, the box is unticked and you just apply it again.
+
 ## Why a virtual cable?
 
 Windows only lets a **kernel-mode audio driver** create new audio devices, and
@@ -124,7 +158,17 @@ On Linux (cross-compile with MinGW):
 ```bash
 rustup target add x86_64-pc-windows-gnu
 sudo apt install mingw-w64
-./build.sh           # writes dist/rust-eq-max-0.1.0-portable.exe
+./build.sh           # writes dist/rust-eq-max-<v>-portable.exe and dist/rust-eq-max-<v>-direct.exe
+```
+
+The Direct exe is the same program built with `--features direct`, with the
+APO DLL from the `apo/` crate embedded. Its path is passed in
+`RUST_EQ_MAX_APO_DLL` at build time:
+
+```bash
+cargo build --release -p rust-eq-max-apo
+RUST_EQ_MAX_APO_DLL=$PWD/target/release/rust_eq_max_apo.dll \
+    cargo build --release --features direct --target-dir target/direct
 ```
 
 `build.sh` also builds the installer if Wine and Inno Setup 6 are installed.

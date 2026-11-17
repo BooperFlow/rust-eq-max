@@ -233,7 +233,19 @@ fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
 }
 
 /// `%APPDATA%\rust-eq-max` on Windows (falls back to `~/.config/rust-eq-max` elsewhere).
+/// The Direct build (and its audio filter, which runs as LOCAL SERVICE inside
+/// audiodg.exe and can't see %APPDATA%) uses `%ProgramData%\rust-eq-max`.
 pub fn app_dir() -> PathBuf {
+    // For tests: put everything in another folder.
+    if let Some(dir) = std::env::var_os("RUST_EQ_MAX_DIR") {
+        return PathBuf::from(dir);
+    }
+    if cfg!(feature = "direct") {
+        return std::env::var_os("ProgramData")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
+            .join("rust-eq-max");
+    }
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))

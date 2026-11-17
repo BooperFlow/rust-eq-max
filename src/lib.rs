@@ -6,3 +6,5 @@ pub mod devices;
 pub mod dsp;
 pub mod ipc;
 pub mod update;
+#[cfg(all(windows, feature = "direct"))]
+pub mod direct;

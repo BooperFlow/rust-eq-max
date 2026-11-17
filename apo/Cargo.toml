@@ -1,0 +1,32 @@
+[package]
+name = "rust-eq-max-apo"
+version = "0.3.0"
+edition = "2021"
+description = "Rust EQ Max audio processing object (APO): the 16-band EQ loaded by the Windows audio engine"
+license = "MIT"
+publish = false
+
+[lib]
+name = "rust_eq_max_apo"
+# cdylib = the DLL audiodg.exe loads; rlib = unit tests can call it in-process.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["direct"]
+# Read the config from %ProgramData%\rust-eq-max (shared src/config.rs).
+direct = []
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+arc-swap = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-core = "0.58"
+windows = { version = "0.58", features = [
+    "implement",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Apo",
+    "Win32_System_Com",
+] }
