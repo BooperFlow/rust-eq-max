@@ -1,0 +1,53 @@
+name: linux
+
+# Every push to the linux branch builds and tests on Linux and uploads the
+# package as a workflow artifact. Pushing a tag like linux-v0.1.0 also
+# publishes a GitHub Release with the package attached.
+
+on:
+  push:
+    branches: [linux]
+    tags: ["linux-v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # Oldest supported runner = widest glibc compatibility (2.35+).
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Read version from Cargo.toml
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF" == refs/tags/linux-v* && "$GITHUB_REF_NAME" != "linux-v$v" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $v"
+            exit 1
+          fi
+
+      - name: Test
+        run: cargo test --release
+
+      - name: Build and package
+        run: ./build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-eq-max-${{ env.VERSION }}-linux
+          path: dist/*.tar.gz
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/linux-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz \
+            --title "rust-eq-max v$VERSION (Linux)" \
+            --notes-file .github/release-notes.md

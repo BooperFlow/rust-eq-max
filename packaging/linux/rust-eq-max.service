@@ -1,0 +1,11 @@
+[Unit]
+Description=Rust EQ Max equalizer engine
+After=pipewire.service pipewire-pulse.service wireplumber.service pulseaudio.service
+
+[Service]
+ExecStart="@BIN@" --engine
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

@@ -1,8 +1,17 @@
-**Windows build.** 16-band parametric system equalizer, written in Rust. (Linux builds are under the `linux-v*` releases.)
+**Linux build.** 16-band parametric system equalizer, written in Rust. Windows builds are the `v*` releases.
 
-### Downloads
-- **rust-eq-max-Setup-x.y.z.exe**: the installer (recommended). It adds Start-menu shortcuts and starts the engine when you sign in.
-- **rust-eq-max-x.y.z-portable.exe**: a single exe with no installer. Run it to open the settings window, which also starts the engine. Use `--engine` to run only the background engine.
+### Download
+- **rust-eq-max-x.y.z-linux-x86_64.tar.gz**: the program plus install and uninstall scripts. It needs glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch).
+
+### Install
+```bash
+tar xzf rust-eq-max-*-linux-x86_64.tar.gz
+cd rust-eq-max-*-linux-x86_64
+./install.sh
+```
+No root access is needed. The script installs to `~/.local/bin`, adds "Rust EQ Max" to your app menu, and starts the engine at login.
+
+Then choose **Rust EQ Max** as the output device in your apps or sound settings. The engine creates this virtual device itself, so no extra driver is needed.
 
 ### Requirement
-Install the free **[VB-Audio Virtual Cable](https://vb-audio.com/Cable/)** driver first (run its setup as administrator, then reboot). It provides the "Equalizer" output device that you select in your apps. See the README for setup details.
+PipeWire (`pw-cat`, `pw-cli`, `pw-dump`; package `pipewire-bin` on Debian/Ubuntu or `pipewire-utils` on Fedora) or PulseAudio (`pactl`, `parec`, `pacat`; package `pulseaudio-utils`).

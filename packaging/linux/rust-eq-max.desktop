@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Rust EQ Max
+GenericName=Equalizer
+Comment=16-band system equalizer
+Exec="@BIN@"
+Icon=multimedia-volume-control
+Terminal=false
+Categories=AudioVideo;Audio;Settings;
+Keywords=equalizer;eq;audio;sound;
+StartupWMClass=rust-eq-max

@@ -1,10 +1,10 @@
-//! Rust EQ Max settings app. Edits %APPDATA%\rust-eq-max\config.toml; the engine picks
-//! up every change live.
+//! Rust EQ Max settings app. Edits ~/.config/rust-eq-max/config.toml; the
+//! engine picks up every change live.
 
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Sense, Slider, Stroke, Vec2};
 use rust_eq_max::config::{self, Config, FilterType, Preset, NUM_BANDS, STATUS_ADDR};
-use rust_eq_max::devices;
+use rust_eq_max::backend::{Backend, Sink};
 use rust_eq_max::dsp::EqDesign;
 use std::io::Read;
 use std::net::{SocketAddr, TcpStream};
@@ -16,11 +16,13 @@ const PLOT_FS: f64 = 48000.0;
 const F_MIN: f64 = 20.0;
 const F_MAX: f64 = 20000.0;
 const DB_RANGE: f64 = 24.0;
+const DEFAULT_OUTPUT_LABEL: &str = "System default (real device)";
 
 pub fn run() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Rust EQ Max")
+            .with_app_id("rust-eq-max")
             .with_inner_size([1080.0, 780.0])
             .with_min_inner_size([720.0, 520.0]),
         ..Default::default()
@@ -45,8 +47,7 @@ struct App {
     dirty_at: Option<Instant>,
     selected: usize,
     dragging: Option<usize>,
-    inputs: Vec<String>,
-    outputs: Vec<String>,
+    sinks: Vec<Sink>,
     status: Arc<Mutex<EngineStatus>>,
     presets: Vec<String>,
     preset_name: String,
@@ -80,8 +81,7 @@ impl App {
             dirty_at: None,
             selected: 8,
             dragging: None,
-            inputs: vec![],
-            outputs: vec![],
+            sinks: vec![],
             status,
             presets: config::list_presets(),
             preset_name: String::new(),
@@ -92,12 +92,9 @@ impl App {
     }
 
     fn refresh_devices(&mut self) {
-        // Enumerate on a worker thread: WASAPI wants its own COM apartment.
-        if let Ok((i, o)) =
-            thread::spawn(|| (devices::input_names(), devices::output_names())).join()
-        {
-            self.inputs = i;
-            self.outputs = o;
+        match Backend::detect().and_then(|b| b.sinks()) {
+            Ok((sinks, _)) => self.sinks = sinks,
+            Err(e) => self.message = e,
         }
     }
 
@@ -175,22 +172,23 @@ impl App {
                     .num_columns(2)
                     .spacing([12.0, 6.0])
                     .show(ui, |ui| {
-                        ui.label("Virtual device (capture side)");
-                        egui::ComboBox::from_id_salt("in_dev")
-                            .width(420.0)
-                            .selected_text(self.cfg.input_device.clone())
-                            .show_ui(ui, |ui| {
-                                for n in &self.inputs {
-                                    ui.selectable_value(&mut self.cfg.input_device, n.clone(), n.as_str());
-                                }
-                            });
+                        ui.label("Virtual output device");
+                        ui.strong(format!(
+                            "{}  ({})",
+                            self.cfg.virtual_sink_description, self.cfg.virtual_sink
+                        ));
                         ui.end_row();
 
                         ui.label("Send processed audio to");
+                        let virtual_sink = self.cfg.virtual_sink.clone();
                         let sel = if self.cfg.output_device.is_empty() {
-                            "Windows default (real device)".to_string()
+                            DEFAULT_OUTPUT_LABEL.to_string()
                         } else {
-                            self.cfg.output_device.clone()
+                            self.sinks
+                                .iter()
+                                .find(|s| s.name == self.cfg.output_device)
+                                .map(|s| s.description.clone())
+                                .unwrap_or_else(|| format!("{} (not connected)", self.cfg.output_device))
                         };
                         egui::ComboBox::from_id_salt("out_dev")
                             .width(420.0)
@@ -199,16 +197,15 @@ impl App {
                                 ui.selectable_value(
                                     &mut self.cfg.output_device,
                                     String::new(),
-                                    "Windows default (real device)",
+                                    DEFAULT_OUTPUT_LABEL,
                                 );
-                                for n in &self.outputs {
-                                    if !devices::is_guarded(n, &self.cfg.loopback_guard) {
-                                        ui.selectable_value(
-                                            &mut self.cfg.output_device,
-                                            n.clone(),
-                                            n.as_str(),
-                                        );
-                                    }
+                                for s in self.sinks.iter().filter(|s| s.name != virtual_sink) {
+                                    ui.selectable_value(
+                                        &mut self.cfg.output_device,
+                                        s.name.clone(),
+                                        s.description.as_str(),
+                                    )
+                                    .on_hover_text(s.name.as_str());
                                 }
                             });
                         ui.end_row();
@@ -221,10 +218,10 @@ impl App {
                     if ui.button("Refresh devices").clicked() {
                         self.refresh_devices();
                     }
-                    ui.weak(
-                        "In your apps (or Windows Sound settings) choose the virtual cable's \
-                         playback device — e.g. \"CABLE Input\" or whatever you renamed it to.",
-                    );
+                    ui.weak(format!(
+                        "In your apps or the system sound settings, choose \"{}\" as the output device.",
+                        self.cfg.virtual_sink_description
+                    ));
                 });
             });
     }

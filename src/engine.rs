@@ -1,23 +1,26 @@
-//! Rust EQ Max engine: captures audio that applications play into the virtual
-//! device, applies the 16-band EQ and plays it on the real output device.
-//! Runs windowless in the background; hot-reloads %APPDATA%\rust-eq-max\config.toml.
-
+//! Rust EQ Max engine (Linux): creates the virtual output device, captures what
+//! applications play into it, applies the 16-band EQ and plays the result on
+//! the real output device. Runs in the background and hot-reloads
+//! ~/.config/rust-eq-max/config.toml.
 
 use arc_swap::ArcSwap;
-use cpal::traits::{DeviceTrait, StreamTrait};
-use cpal::{FromSample, SampleFormat, SizedSample};
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::{HeapCons, HeapProd, HeapRb};
-use rust_eq_max::config::{self, log_line, Config, STATUS_ADDR};
-use rust_eq_max::devices;
+use rust_eq_max::backend::{self, Backend};
+use rust_eq_max::config::{self, log_line, Config, CHANNELS, SAMPLE_RATE, STATUS_ADDR};
 use rust_eq_max::dsp::{EqDesign, Processor};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
+
+const FRAME_BYTES: usize = CHANNELS * 4;
+/// Frames written to the playback process per block (5 ms).
+const BLOCK_FRAMES: usize = SAMPLE_RATE as usize / 200;
 
 pub fn run() {
     // Single instance + status endpoint for the GUI.
@@ -44,12 +47,22 @@ pub fn run() {
     };
 
     log_line("engine started");
+    let backend = loop {
+        match Backend::detect() {
+            Ok(b) => break b,
+            Err(e) => {
+                set_status(format!("error: {e}"));
+                thread::sleep(Duration::from_secs(5));
+            }
+        }
+    };
+
     let path = config::config_path();
     let mut cfg = Config::load_or_default();
     let mut mtime = modified(&path);
     let mut engine: Option<Engine> = None;
     let mut last_attempt: Option<Instant> = None;
-    let mut last_default_check = Instant::now();
+    let mut last_device_check = Instant::now();
     let mut last_error = String::new();
 
     loop {
@@ -59,9 +72,8 @@ pub fn run() {
             mtime = m;
             match Config::load(&path) {
                 Ok(new) => {
-                    let restart = new.input_device != cfg.input_device
+                    let restart = new.virtual_sink != cfg.virtual_sink
                         || new.output_device != cfg.output_device
-                        || new.loopback_guard != cfg.loopback_guard
                         || new.latency_ms != cfg.latency_ms;
                     cfg = new;
                     if restart {
@@ -75,22 +87,25 @@ pub fn run() {
             }
         }
 
-        // 2. Device lost / stream error -> restart.
+        // 2. Capture/playback process died -> restart.
         if engine.as_ref().is_some_and(|e| e.failed.load(Ordering::Relaxed)) {
             engine = None;
-            set_status("audio device lost, reconnecting".into());
+            set_status("audio stream stopped, reconnecting".into());
         }
 
-        // 3. Follow the Windows default device when no explicit output is set.
-        if last_default_check.elapsed() > Duration::from_secs(1) {
-            last_default_check = Instant::now();
-            let default_changed = cfg.output_device.is_empty()
-                && engine.as_ref().is_some_and(|e| {
-                    devices::default_output_name(&cpal::default_host()).is_some_and(|dn| {
-                        dn != e.out_name && !devices::is_guarded(&dn, &cfg.loopback_guard)
-                    })
-                });
-            if default_changed {
+        // 3. Follow device changes: default device switched, chosen device
+        //    unplugged/plugged back in, virtual device removed.
+        if last_device_check.elapsed() > Duration::from_secs(1) {
+            last_device_check = Instant::now();
+            let stale = engine.as_ref().is_some_and(|e| match backend.sinks() {
+                Ok((sinks, default)) => {
+                    !sinks.iter().any(|s| s.name == cfg.virtual_sink)
+                        || backend::pick_output(&cfg, &sinks, default.as_deref())
+                            .map_or(true, |s| s.name != e.out_name)
+                }
+                Err(_) => false,
+            });
+            if stale {
                 engine = None;
                 last_attempt = None;
             }
@@ -99,7 +114,7 @@ pub fn run() {
         // 4. (Re)start.
         if engine.is_none() && last_attempt.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
             last_attempt = Some(Instant::now());
-            match Engine::start(&cfg) {
+            match Engine::start(backend, &cfg) {
                 Ok(e) => {
                     set_status(e.description.clone());
                     last_error.clear();
@@ -124,158 +139,186 @@ fn modified(p: &Path) -> Option<SystemTime> {
 }
 
 struct Engine {
-    _input: cpal::Stream,
-    _output: cpal::Stream,
+    capture: Child,
+    playback: Child,
     design: Arc<ArcSwap<EqDesign>>,
-    out_rate: f64,
     failed: Arc<AtomicBool>,
     out_name: String,
     description: String,
 }
 
+impl Drop for Engine {
+    fn drop(&mut self) {
+        // Killing the helpers ends the reader/writer threads (EOF / EPIPE).
+        for c in [&mut self.capture, &mut self.playback] {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
 impl Engine {
     fn update(&self, cfg: &Config) {
-        self.design.store(Arc::new(EqDesign::new(cfg, self.out_rate)));
+        self.design
+            .store(Arc::new(EqDesign::new(cfg, SAMPLE_RATE as f64)));
     }
 
-    fn start(cfg: &Config) -> Result<Engine, String> {
-        let host = cpal::default_host();
-        let (in_name, in_dev) = devices::find_input(&host, &cfg.input_device)?;
-        let (out_name, out_dev) = devices::find_output(&host, cfg)?;
+    fn start(backend: Backend, cfg: &Config) -> Result<Engine, String> {
+        backend.ensure_virtual_sink(cfg)?;
+        let (sinks, default) = backend.sinks()?;
+        let out = backend::pick_output(cfg, &sinks, default.as_deref())?;
 
-        let in_sc = in_dev.default_input_config().map_err(|e| e.to_string())?;
-        let out_sc = out_dev.default_output_config().map_err(|e| e.to_string())?;
-        let in_cfg: cpal::StreamConfig = in_sc.config();
-        let out_cfg: cpal::StreamConfig = out_sc.config();
-        let in_ch = in_cfg.channels as usize;
-        let out_ch = out_cfg.channels as usize;
-        let in_rate = in_cfg.sample_rate.0 as f64;
-        let out_rate = out_cfg.sample_rate.0 as f64;
+        // Split the latency budget between our buffer and the server's.
+        let ring_ms = (cfg.latency_ms / 2).max(10);
+        let server_ms = cfg.latency_ms.saturating_sub(ring_ms).max(10);
 
-        let target = ((in_rate * cfg.latency_ms as f64 / 1000.0) as usize).max(64);
-        let capacity = (target * 8).max(in_rate as usize / 2) * in_ch;
-        let (prod, cons) = HeapRb::<f32>::new(capacity).split();
-
-        let failed = Arc::new(AtomicBool::new(false));
-        let design = Arc::new(ArcSwap::from_pointee(EqDesign::new(cfg, out_rate)));
-
-        let state = OutState {
-            cons,
-            in_ch,
-            out_ch,
-            base_step: in_rate / out_rate,
-            target,
-            frac: 1.0,
-            adj: 0.0,
-            primed: false,
-            prev: vec![0.0; in_ch],
-            cur: vec![0.0; in_ch],
-            frame: vec![0.0; out_ch],
-            trash: vec![0.0; 4096 * in_ch],
-            proc: Processor::new(out_ch),
-            design: design.clone(),
+        let mut capture = backend
+            .capture_command(&cfg.virtual_sink)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("cannot start capture: {e}"))?;
+        let mut playback = match backend
+            .playback_command(&out.name, server_ms)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = capture.kill();
+                let _ = capture.wait();
+                return Err(format!("cannot start playback: {e}"));
+            }
         };
 
-        let input = match in_sc.sample_format() {
-            SampleFormat::F32 => build_input::<f32>(&in_dev, &in_cfg, prod, failed.clone()),
-            SampleFormat::I16 => build_input::<i16>(&in_dev, &in_cfg, prod, failed.clone()),
-            SampleFormat::I32 => build_input::<i32>(&in_dev, &in_cfg, prod, failed.clone()),
-            SampleFormat::U16 => build_input::<u16>(&in_dev, &in_cfg, prod, failed.clone()),
-            SampleFormat::F64 => build_input::<f64>(&in_dev, &in_cfg, prod, failed.clone()),
-            f => Err(format!("unsupported capture sample format {f:?}")),
-        }?;
-        let output = match out_sc.sample_format() {
-            SampleFormat::F32 => build_output::<f32>(&out_dev, &out_cfg, state, failed.clone()),
-            SampleFormat::I16 => build_output::<i16>(&out_dev, &out_cfg, state, failed.clone()),
-            SampleFormat::I32 => build_output::<i32>(&out_dev, &out_cfg, state, failed.clone()),
-            SampleFormat::U16 => build_output::<u16>(&out_dev, &out_cfg, state, failed.clone()),
-            SampleFormat::F64 => build_output::<f64>(&out_dev, &out_cfg, state, failed.clone()),
-            f => Err(format!("unsupported playback sample format {f:?}")),
-        }?;
-        input.play().map_err(|e| e.to_string())?;
-        output.play().map_err(|e| e.to_string())?;
+        for (tag, err) in [("capture", capture.stderr.take()), ("playback", playback.stderr.take())] {
+            if let Some(err) = err {
+                thread::spawn(move || {
+                    for line in BufReader::new(err).lines().map_while(Result::ok) {
+                        log_line(&format!("{tag}: {line}"));
+                    }
+                });
+            }
+        }
+
+        let failed = Arc::new(AtomicBool::new(false));
+        let design = Arc::new(ArcSwap::from_pointee(EqDesign::new(cfg, SAMPLE_RATE as f64)));
+
+        let target = (SAMPLE_RATE as usize * ring_ms as usize / 1000).max(64);
+        let capacity = (target * 8).max(SAMPLE_RATE as usize / 2) * CHANNELS;
+        let (prod, cons) = HeapRb::<f32>::new(capacity).split();
+
+        let stdout = capture.stdout.take().ok_or("capture has no stdout")?;
+        let stdin = playback.stdin.take().ok_or("playback has no stdin")?;
+        shrink_pipe(&stdin);
+
+        {
+            let failed = failed.clone();
+            thread::spawn(move || reader(stdout, prod, failed));
+        }
+        {
+            let failed = failed.clone();
+            let state = OutState {
+                cons,
+                in_ch: CHANNELS,
+                out_ch: CHANNELS,
+                base_step: 1.0,
+                target,
+                frac: 1.0,
+                adj: 0.0,
+                primed: false,
+                prev: vec![0.0; CHANNELS],
+                cur: vec![0.0; CHANNELS],
+                frame: vec![0.0; CHANNELS],
+                trash: vec![0.0; 4096 * CHANNELS],
+                proc: Processor::new(CHANNELS),
+                design: design.clone(),
+            };
+            thread::spawn(move || writer(stdin, state, failed));
+        }
 
         let description = format!(
-            "{in_name} ({} Hz, {in_ch} ch) -> {out_name} ({} Hz, {out_ch} ch)",
-            in_rate as u32, out_rate as u32
+            "{}: {} ({}) -> {} ({} Hz, {} ch)",
+            backend.label(),
+            cfg.virtual_sink_description,
+            cfg.virtual_sink,
+            out.description,
+            SAMPLE_RATE,
+            CHANNELS
         );
         Ok(Engine {
-            _input: input,
-            _output: output,
+            capture,
+            playback,
             design,
-            out_rate,
             failed,
-            out_name,
+            out_name: out.name,
             description,
         })
     }
 }
 
-fn error_handler(failed: Arc<AtomicBool>) -> impl FnMut(cpal::StreamError) + Send + 'static {
-    move |e| {
-        log_line(&format!("stream error: {e}"));
-        failed.store(true, Ordering::Relaxed);
+/// The kernel's default 64 KiB pipe would add ~170 ms of latency in front of
+/// the playback process; keep it small.
+fn shrink_pipe(stdin: &std::process::ChildStdin) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: plain fcntl on a pipe fd we own; failure is harmless.
+    unsafe {
+        libc::fcntl(stdin.as_raw_fd(), libc::F_SETPIPE_SZ, 8192);
     }
 }
 
-fn build_input<T>(
-    dev: &cpal::Device,
-    cfg: &cpal::StreamConfig,
-    mut prod: HeapProd<f32>,
-    failed: Arc<AtomicBool>,
-) -> Result<cpal::Stream, String>
-where
-    T: SizedSample,
-    f32: FromSample<T>,
-{
-    let ch = cfg.channels as usize;
-    let mut scratch: Vec<f32> = Vec::with_capacity(32768);
-    dev.build_input_stream(
-        cfg,
-        move |data: &[T], _: &cpal::InputCallbackInfo| {
-            // Push whole frames only; drop on overflow (the output side
-            // also trims excess so this practically never happens).
-            let room = prod.vacant_len() / ch * ch;
-            let n = data.len().min(room);
-            scratch.clear();
-            scratch.extend(data[..n].iter().map(|s| s.to_sample::<f32>()));
-            prod.push_slice(&scratch);
-        },
-        error_handler(failed),
-        None,
-    )
-    .map_err(|e| e.to_string())
+/// Capture process stdout (raw f32le) -> ring buffer.
+fn reader(mut src: impl Read, mut prod: HeapProd<f32>, failed: Arc<AtomicBool>) {
+    let mut buf = [0u8; 8192];
+    let mut pending: Vec<u8> = Vec::with_capacity(16384);
+    let mut samples: Vec<f32> = Vec::with_capacity(4096);
+    loop {
+        let n = match src.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        pending.extend_from_slice(&buf[..n]);
+        let whole = pending.len() / FRAME_BYTES * FRAME_BYTES;
+        samples.clear();
+        samples.extend(
+            pending[..whole]
+                .chunks_exact(4)
+                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+        );
+        pending.drain(..whole);
+        // Push whole frames only; drop on overflow.
+        let room = prod.vacant_len() / CHANNELS * CHANNELS;
+        let take = samples.len().min(room);
+        prod.push_slice(&samples[..take]);
+    }
+    log_line("capture stream ended");
+    failed.store(true, Ordering::Relaxed);
 }
 
-fn build_output<T>(
-    dev: &cpal::Device,
-    cfg: &cpal::StreamConfig,
-    mut st: OutState,
-    failed: Arc<AtomicBool>,
-) -> Result<cpal::Stream, String>
-where
-    T: SizedSample + FromSample<f32>,
-{
-    let mut buf: Vec<f32> = Vec::with_capacity(32768);
-    dev.build_output_stream(
-        cfg,
-        move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
-            buf.clear();
-            buf.resize(data.len(), 0.0);
-            st.render(&mut buf);
-            for (o, s) in data.iter_mut().zip(&buf) {
-                *o = T::from_sample(*s);
-            }
-        },
-        error_handler(failed),
-        None,
-    )
-    .map_err(|e| e.to_string())
+/// Ring buffer -> EQ -> playback process stdin. Blocking writes pace this
+/// loop at the real device's clock.
+fn writer(mut dst: impl Write, mut st: OutState, failed: Arc<AtomicBool>) {
+    let mut block = vec![0f32; BLOCK_FRAMES * CHANNELS];
+    let mut bytes: Vec<u8> = Vec::with_capacity(block.len() * 4);
+    loop {
+        st.render(&mut block);
+        bytes.clear();
+        for s in &block {
+            bytes.extend_from_slice(&s.to_le_bytes());
+        }
+        if dst.write_all(&bytes).is_err() {
+            break;
+        }
+    }
+    log_line("playback stream ended");
+    failed.store(true, Ordering::Relaxed);
 }
 
-/// Output-side state: adaptive linear resampler (handles different sample
-/// rates and clock drift between the virtual and the real device), channel
-/// mapping and the EQ itself.
+/// Output-side state: adaptive linear resampler (absorbs clock drift between
+/// the virtual and the real device), channel mapping and the EQ itself.
 struct OutState {
     cons: HeapCons<f32>,
     in_ch: usize,
@@ -341,7 +384,6 @@ impl OutState {
             }
             let t = self.frac as f32;
             for c in 0..out_ch {
-                // Mono -> all channels; stereo -> front L/R; extra outputs silent.
                 let src = if in_ch == 1 { 0 } else { c };
                 self.frame[c] = if src < in_ch {
                     self.prev[src] + (self.cur[src] - self.prev[src]) * t

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Rust EQ Max engine
+Comment=Background audio engine for Rust EQ Max
+Exec="@BIN@" --engine
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

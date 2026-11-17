@@ -2,5 +2,5 @@
 //! the background engine (`rust-eq-max --engine`) and the settings window (`rust-eq-max`).
 
 pub mod config;
-pub mod devices;
+pub mod backend;
 pub mod dsp;

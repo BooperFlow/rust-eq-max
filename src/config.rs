@@ -95,6 +95,13 @@ pub fn default_bands() -> Vec<Band> {
         .collect()
 }
 
+pub const DEFAULT_VIRTUAL_SINK: &str = "rust_eq_max";
+
+/// Fixed stream format between the engine and the audio server (the server
+/// converts to/from whatever the devices use).
+pub const SAMPLE_RATE: u32 = 48000;
+pub const CHANNELS: usize = 2;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -103,13 +110,14 @@ pub struct Config {
     /// Gain applied before the filters, in dB. Use negative values to avoid
     /// clipping when boosting.
     pub preamp_db: f32,
-    /// Capture side of the virtual cable (exact name or case-insensitive substring).
-    pub input_device: String,
-    /// Real playback device. Empty = Windows default playback device.
+    /// Internal name of the virtual output device the engine creates
+    /// (letters, digits, `_`, `-`, `.` only).
+    pub virtual_sink: String,
+    /// Name shown for the virtual device in apps and sound settings.
+    pub virtual_sink_description: String,
+    /// Real playback device (sink name). Empty = system default playback
+    /// device. The virtual device itself is never used (feedback loop).
     pub output_device: String,
-    /// Output devices whose name contains this text are never used as the
-    /// engine's output (that would create a feedback loop).
-    pub loopback_guard: String,
     /// Target buffering between the virtual device and the real device.
     pub latency_ms: u32,
     pub bands: Vec<Band>,
@@ -120,9 +128,9 @@ impl Default for Config {
         Config {
             enabled: true,
             preamp_db: 0.0,
-            input_device: "CABLE Output".into(),
+            virtual_sink: DEFAULT_VIRTUAL_SINK.into(),
+            virtual_sink_description: "Rust EQ Max".into(),
             output_device: String::new(),
-            loopback_guard: "VB-Audio Virtual Cable".into(),
             latency_ms: 40,
             bands: default_bands(),
         }
@@ -144,6 +152,15 @@ impl Config {
         }
         self.preamp_db = sanitize(self.preamp_db, 0.0).clamp(-40.0, 20.0);
         self.latency_ms = self.latency_ms.clamp(10, 1000);
+        // These end up in audio-server command arguments: keep them plain.
+        self.virtual_sink.retain(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+        if self.virtual_sink.is_empty() {
+            self.virtual_sink = DEFAULT_VIRTUAL_SINK.into();
+        }
+        self.virtual_sink_description.retain(|c| !matches!(c, '"' | '\'' | '\\' | '{' | '}' | '=') && !c.is_control());
+        if self.virtual_sink_description.trim().is_empty() {
+            self.virtual_sink_description = "Rust EQ Max".into();
+        }
     }
 
     pub fn load(path: &Path) -> Result<Config, String> {
@@ -229,9 +246,10 @@ fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
-/// `%APPDATA%\rust-eq-max` on Windows (falls back to `~/.config/rust-eq-max` elsewhere).
+/// `$XDG_CONFIG_HOME/rust-eq-max` (usually `~/.config/rust-eq-max`).
 pub fn app_dir() -> PathBuf {
-    let base = std::env::var_os("APPDATA")
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
         .unwrap_or_else(|| PathBuf::from("."));
@@ -318,7 +336,19 @@ mod tests {
         let c: Config = toml::from_str("preamp_db = -3.0").unwrap();
         assert_eq!(c.preamp_db, -3.0);
         assert_eq!(c.bands.len(), NUM_BANDS);
-        assert_eq!(c.input_device, "CABLE Output");
+        assert_eq!(c.virtual_sink, DEFAULT_VIRTUAL_SINK);
+    }
+
+    #[test]
+    fn device_names_are_sanitized() {
+        let mut c = Config {
+            virtual_sink: "evil sink=1 }".into(),
+            virtual_sink_description: "My \"EQ\" }".into(),
+            ..Config::default()
+        };
+        c.normalize();
+        assert_eq!(c.virtual_sink, "evilsink1");
+        assert_eq!(c.virtual_sink_description, "My EQ ");
     }
 
     #[test]
