@@ -19,6 +19,9 @@ use rust_eq_max::update;
 
 pub const ENGINE_FLAG: &str = "--engine";
 pub const UPDATE_FLAG: &str = "--update";
+/// Engine started by the app (window / updater) rather than by the sign-in
+/// autostart, which is skipped when "Turn off when closed" is set.
+pub const FROM_APP_FLAG: &str = "--from-app";
 
 fn main() {
     update::cleanup_after_update();
@@ -55,7 +58,7 @@ fn main() {
             std::process::exit(1);
         }
     } else if has(ENGINE_FLAG) {
-        engine::run();
+        engine::run(has(FROM_APP_FLAG));
     } else if let Err(e) = gui::run() {
         log_line(&format!("settings window failed: {e}"));
         std::process::exit(1);

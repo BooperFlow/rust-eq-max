@@ -76,7 +76,12 @@ struct App {
 
 impl App {
     fn new(ctx: egui::Context) -> App {
-        let cfg = Config::load_or_default();
+        let mut cfg = Config::load_or_default();
+        if cfg.paused {
+            // Direct mode: the window is open again, so the EQ is back on.
+            cfg.paused = false;
+            let _ = cfg.save(&config::config_path());
+        }
         // Opening the settings window also makes sure the engine is running.
         // (If one already runs, the new one exits immediately: single instance.)
         let mut message = String::new();
@@ -577,6 +582,21 @@ impl App {
         });
     }
 
+    fn close_setting_ui(&mut self, ui: &mut egui::Ui) {
+        let hint = if DIRECT {
+            "When this window is closed, the EQ is bypassed (sound passes through \
+             unchanged). It comes back when you open Rust EQ Max again. When unticked, \
+             the EQ stays on all the time."
+        } else {
+            "When this window is closed, the engine stops and doesn't start at sign-in; \
+             opening Rust EQ Max starts it again. Apps that play into the virtual \
+             device are silent while it's off. When unticked, the engine keeps running \
+             in the background."
+        };
+        ui.checkbox(&mut self.cfg.stop_on_close, "Turn off the EQ when this window is closed")
+            .on_hover_text(hint);
+    }
+
     fn presets_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label("Preset");
@@ -621,6 +641,19 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Window closed: save, and turn the EQ off if the user asked for that.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let path = config::config_path();
+        if self.cfg.stop_on_close {
+            if DIRECT {
+                self.cfg.paused = true;
+            } else {
+                ipc::stop_engine(Duration::from_secs(3));
+            }
+        }
+        let _ = self.cfg.save(&path);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         egui::TopBottomPanel::top("top").show(ctx, |ui| self.top_bar(ui));
         self.update_banner(ctx);
@@ -633,6 +666,7 @@ impl eframe::App for App {
                 self.direct_devices_ui(ui);
                 #[cfg(not(feature = "direct"))]
                 self.devices_ui(ui);
+                self.close_setting_ui(ui);
                 ui.separator();
                 self.plot_ui(ui);
                 ui.add_space(6.0);

@@ -20,7 +20,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-pub fn run() {
+pub fn run(started_by_app: bool) {
+    if !started_by_app && Config::load_or_default().stop_on_close {
+        log_line("\"Turn off when the window is closed\" is on: not starting in the background");
+        return;
+    }
     // Single instance + status endpoint for the GUI.
     let listener = match TcpListener::bind(STATUS_ADDR) {
         Ok(l) => l,

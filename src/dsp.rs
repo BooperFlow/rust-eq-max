@@ -105,7 +105,7 @@ pub struct EqDesign {
 impl EqDesign {
     pub fn new(cfg: &Config, fs: f64) -> EqDesign {
         EqDesign {
-            enabled: cfg.enabled,
+            enabled: cfg.enabled && !cfg.paused,
             preamp: 10f64.powf(cfg.preamp_db as f64 / 20.0),
             filters: cfg
                 .bands
@@ -205,6 +205,17 @@ mod tests {
         let hp = Coef::design(&band(FilterType::HighPass, 100.0, 0.0, 0.707), FS).unwrap();
         assert!((hp.magnitude_db(100.0, FS) + 3.01).abs() < 0.05);
         assert!(hp.magnitude_db(10.0, FS) < -35.0);
+    }
+
+    #[test]
+    fn paused_bypasses_the_eq() {
+        let mut cfg = Config::default();
+        cfg.bands[0].gain_db = 6.0;
+        cfg.paused = true;
+        let d = EqDesign::new(&cfg, 48000.0);
+        let mut frame = [0.5f32, -0.5];
+        Processor::new(2).process_frame(&d, &mut frame);
+        assert_eq!(frame, [0.5, -0.5]);
     }
 
     #[test]

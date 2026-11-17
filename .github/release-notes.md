@@ -1,5 +1,8 @@
 **Windows build.** 16-band parametric system equalizer, written in Rust. (Linux builds are under the `linux-v*` releases.)
 
+### What's new in 0.4.0
+- New setting **Turn off the EQ when this window is closed** (off by default). When ticked, closing the window stops the engine and it doesn't start at sign-in; opening the app starts it again. In the Direct exe, the EQ is bypassed while the window is closed.
+
 ### What's new in 0.3.1
 - Direct exe: fixes the EQ not applying. Apply now also restarts *Windows Audio Endpoint Builder* (it caches the device effect settings), allows Windows to load the unsigned filter (`DisableProtectedAudioDG`), and turns off "Disable all enhancements" wherever Windows stores it. If you still don't hear the EQ, restart the PC once.
 - Direct exe: new **Diagnostics…** button. It writes a report (devices' effect settings, registration, whether Windows Audio loaded the filter, and the filter's own log) and opens it in Notepad.

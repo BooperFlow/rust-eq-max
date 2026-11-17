@@ -343,7 +343,8 @@ fn restart_engine() -> Result<(), String> {
 /// Start this executable in background-engine mode.
 pub fn spawn_engine() -> std::io::Result<()> {
     let exe = current_exe().map_err(std::io::Error::other)?;
-    Command::new(exe).arg("--engine").spawn()?;
+    // --from-app: started by the app itself, not by the sign-in autostart.
+    Command::new(exe).args(["--engine", "--from-app"]).spawn()?;
     Ok(())
 }
 

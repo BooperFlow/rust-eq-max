@@ -115,6 +115,12 @@ pub struct Config {
     pub loopback_guard: String,
     /// Target buffering between the virtual device and the real device.
     pub latency_ms: u32,
+    /// Turn the EQ off when the settings window is closed (and don't start it
+    /// in the background at sign-in). Otherwise it keeps running.
+    pub stop_on_close: bool,
+    /// Direct mode: set while the window is closed with `stop_on_close`; the
+    /// audio filter then passes sound through untouched.
+    pub paused: bool,
     pub bands: Vec<Band>,
 }
 
@@ -127,6 +133,8 @@ impl Default for Config {
             output_device: String::new(),
             loopback_guard: "VB-Audio Virtual Cable".into(),
             latency_ms: 40,
+            stop_on_close: false,
+            paused: false,
             bands: default_bands(),
         }
     }

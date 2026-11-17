@@ -95,6 +95,12 @@ audio processing and configuration is done in Rust.
   frequency, gain, Q, and on/off.
 - **Preamp / Auto preamp:** lower the overall level so boosts don't clip.
 - **Presets:** save, load and delete.
+- **Turn off the EQ when this window is closed:** off by default, so the EQ
+  keeps running in the background. When ticked, closing the window stops the
+  engine, and it doesn't start at sign-in; opening Rust EQ Max starts it
+  again. (Apps that play into the virtual device are silent while it's off.)
+  In the Direct exe, the filter passes sound through unchanged while the
+  window is closed.
 - **Devices:**
   - *Capture sound played into*: the playback device to capture. The default is
     "CABLE Input", the virtual device your apps play into. Only playback devices
