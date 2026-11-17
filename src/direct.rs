@@ -44,6 +44,13 @@ const IID_IAUDIOPROCESSINGOBJECT: &str = "{FD7F2B29-24D0-4B5C-B177-592C39F9CA10}
 
 pub const APPLY_FLAG: &str = "--direct-apply";
 pub const UNINSTALL_FLAG: &str = "--direct-uninstall";
+pub const DIAGNOSE_FLAG: &str = "--direct-diagnose";
+
+/// `DisableProtectedAudioDG = 1` lets audiodg.exe load filters that aren't
+/// signed by Microsoft (the same setting Equalizer APO uses).
+const AUDIO_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Audio";
+const PROTECTED_DG: &str = "DisableProtectedAudioDG";
+const GLOBAL_BACKUP: &str = "_global";
 
 const RENDER: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render";
 const OUR_KEY: &str = r"SOFTWARE\rust-eq-max";
@@ -398,6 +405,13 @@ pub fn apply(ids: &[String]) -> Result<(), String> {
             log_line(&format!("EQ removed from {id}"));
         }
     }
+    if ids.is_empty() {
+        restore_global();
+    } else {
+        let audio = Key::create(AUDIO_KEY, true)?;
+        backup(GLOBAL_BACKUP, "Audio", &audio, PROTECTED_DG)?;
+        audio.set_dword(PROTECTED_DG, 1)?;
+    }
     let ours = Key::create(OUR_KEY, false)?;
     ours.set_sz("ApoVersion", crate::update::CURRENT_VERSION)?;
     ours.set_sz("ApoDll", &dll.to_string_lossy())?;
@@ -417,6 +431,7 @@ pub fn uninstall() -> Result<(), String> {
             }
         }
     }
+    restore_global();
     delete_tree(&format!(r"SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\{APO_CLSID}"));
     delete_tree(&format!(r"SOFTWARE\Classes\CLSID\{APO_CLSID}"));
     delete_tree(OUR_KEY);
@@ -496,7 +511,7 @@ fn prepare_data_dir() {
     let _ = fs::create_dir_all(&dir);
     let ok = Command::new("icacls")
         .arg(&dir)
-        .args(["/grant", "*S-1-5-32-545:(OI)(CI)M", "*S-1-5-19:(OI)(CI)RX", "/T", "/C", "/Q"])
+        .args(["/grant", "*S-1-5-32-545:(OI)(CI)M", "*S-1-5-19:(OI)(CI)M", "/T", "/C", "/Q"])
         .creation_flags(CREATE_NO_WINDOW)
         .status()
         .is_ok_and(|s| s.success());
@@ -533,7 +548,13 @@ fn attach(id: &str) -> Result<(), String> {
         fx.set_sz(&name, APO_CLSID)?;
     }
 
-    // "Disable all enhancements" would keep the APO from loading.
+    // "Disable all enhancements" / "Audio enhancements: Off" would keep the
+    // APO from loading. Depending on the Windows version it is stored in
+    // either key.
+    if fx.get_dword(DISABLE_SYSFX).is_some_and(|v| v != 0) {
+        backup(id, "FxProperties", &fx, DISABLE_SYSFX)?;
+        fx.set_dword(DISABLE_SYSFX, 0)?;
+    }
     let props = Key::create(&format!(r"{RENDER}\{id}\Properties"), true)?;
     if props.get_dword(DISABLE_SYSFX).is_some_and(|v| v != 0) {
         backup(id, "Properties", &props, DISABLE_SYSFX)?;
@@ -567,6 +588,25 @@ fn detach(id: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn restore_global() {
+    let Some(b) = Key::open(&format!(r"{BACKUP_KEY}\{GLOBAL_BACKUP}\Audio")) else { return };
+    if let Ok(audio) = Key::create(AUDIO_KEY, true) {
+        for name in b.value_names() {
+            match b.get(&name) {
+                Some((ty, _)) if ty == REG_NONE => audio.delete_value(&name),
+                Some((ty, data)) => {
+                    let _ = audio.set(&name, ty, &data);
+                }
+                None => {}
+            }
+        }
+    }
+    delete_tree(&format!(r"{BACKUP_KEY}\{GLOBAL_BACKUP}"));
+}
+
+/// Restart Windows Audio *and* Windows Audio Endpoint Builder: the endpoint
+/// builder caches the devices' effect settings, so restarting only Windows
+/// Audio doesn't pick up the change (a reboot always does).
 fn restart_audio_service() -> Result<(), String> {
     let net = |args: &[&str]| {
         Command::new("net")
@@ -575,13 +615,127 @@ fn restart_audio_service() -> Result<(), String> {
             .status()
             .is_ok_and(|s| s.success())
     };
+    // Stopping the endpoint builder (/y) also stops Windows Audio, which
+    // depends on it; starting Windows Audio starts the builder again.
+    net(&["stop", "AudioEndpointBuilder", "/y"]);
     net(&["stop", "audiosrv", "/y"]);
-    if !net(&["start", "audiosrv"]) {
-        // Already running (stop failed) or a slow restart: try once more.
+    for _ in 0..3 {
+        if net(&["start", "audiosrv"]) || service_running("audiosrv") {
+            return Ok(());
+        }
         std::thread::sleep(std::time::Duration::from_secs(2));
-        net(&["start", "audiosrv"]);
     }
-    Ok(())
+    Err("Windows Audio did not start again. Restart your computer.".into())
+}
+
+fn service_running(name: &str) -> bool {
+    Command::new("sc")
+        .args(["query", name])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("RUNNING"))
+}
+
+fn command_output(cmd: &str, args: &[&str]) -> String {
+    match Command::new(cmd).args(args).creation_flags(CREATE_NO_WINDOW).output() {
+        Ok(o) => format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        )
+        .trim()
+        .to_string(),
+        Err(e) => format!("({cmd} failed: {e})"),
+    }
+}
+
+fn tail(path: &std::path::Path, lines: usize) -> String {
+    match fs::read_to_string(path) {
+        Ok(t) => {
+            let v: Vec<&str> = t.lines().collect();
+            v[v.len().saturating_sub(lines)..].join("\n")
+        }
+        Err(e) => format!("({}: {e})", path.display()),
+    }
+}
+
+fn dump_values(out: &mut String, path: &str) {
+    match Key::open(path) {
+        None => out.push_str(&format!("  [{path}] (missing)\n")),
+        Some(k) => {
+            out.push_str(&format!("  [{path}]\n"));
+            for name in k.value_names() {
+                let shown = match k.get(&name) {
+                    Some((t, d)) if t == REG_DWORD && d.len() >= 4 => {
+                        format!("dword {}", u32::from_le_bytes([d[0], d[1], d[2], d[3]]))
+                    }
+                    Some((t, d)) if t == REG_SZ || t == REG_EXPAND_SZ || t == REG_MULTI_SZ => {
+                        format!("\"{}\"", utf16_text(&d).replace('\n', " | "))
+                    }
+                    Some((t, d)) => format!("type {} ({} bytes)", t.0, d.len()),
+                    None => "?".into(),
+                };
+                out.push_str(&format!("    {name} = {shown}\n"));
+            }
+        }
+    }
+}
+
+/// Everything needed to see why the EQ doesn't apply. Written to
+/// `%ProgramData%\rust-eq-max\diagnostics.txt` (run elevated for the
+/// audiodg module list).
+pub fn diagnose() -> Result<std::path::PathBuf, String> {
+    let mut o = String::new();
+    o.push_str(&format!("rust-eq-max {} direct diagnostics\n\n", crate::update::CURRENT_VERSION));
+    o.push_str("== Windows ==\n");
+    // Only the version values (the key also holds owner and product IDs).
+    if let Some(k) = Key::open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion") {
+        for n in ["ProductName", "DisplayVersion", "CurrentBuild"] {
+            o.push_str(&format!("  {n} = {}\n", k.get_text(n).unwrap_or_default()));
+        }
+        o.push_str(&format!("  UBR = {:?}\n", k.get_dword("UBR")));
+    }
+    o.push_str("\n== Rust EQ Max registration ==\n");
+    dump_values(&mut o, OUR_KEY);
+    dump_values(&mut o, &format!(r"SOFTWARE\Classes\CLSID\{APO_CLSID}\InprocServer32"));
+    if let Some(p) = Key::open(&format!(r"SOFTWARE\Classes\CLSID\{APO_CLSID}\InprocServer32"))
+        .and_then(|k| k.get_text(""))
+    {
+        o.push_str(&format!("  DLL exists: {}\n", std::path::Path::new(&p).exists()));
+    }
+    dump_values(&mut o, &format!(r"SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\{APO_CLSID}"));
+    dump_values(&mut o, AUDIO_KEY);
+
+    o.push_str("\n== Playback devices ==\n");
+    for e in status().endpoints {
+        o.push_str(&format!("\n* {} {} eq_on={}\n", e.name, e.id, e.eq_on));
+        dump_values(&mut o, &format!(r"{RENDER}\{}\FxProperties", e.id));
+        if let Some(p) = Key::open(&format!(r"{RENDER}\{}\Properties", e.id)) {
+            o.push_str(&format!("  Properties {DISABLE_SYSFX} = {:?}\n", p.get_dword(DISABLE_SYSFX)));
+        }
+        dump_values(&mut o, &format!(r"{BACKUP_KEY}\{}\FxProperties", e.id));
+    }
+
+    o.push_str("\n== Services ==\n");
+    for svc in ["audiosrv", "AudioEndpointBuilder"] {
+        o.push_str(&format!("{svc}: running={}\n", service_running(svc)));
+    }
+    o.push_str("\n== audiodg.exe modules (needs admin) ==\n");
+    o.push_str(&command_output("tasklist", &["/m", "rust_eq_max_apo*"]));
+    o.push_str("\n\n== Config folder permissions ==\n");
+    o.push_str(&command_output("icacls", &[&config::app_dir().to_string_lossy()]));
+    o.push_str("\n\n== config.toml ==\n");
+    o.push_str(&tail(&config::config_path(), 12));
+    o.push_str("\n\n== apo.log (written by the filter inside Windows Audio) ==\n");
+    o.push_str(&tail(&config::app_dir().join("apo.log"), 40));
+    o.push_str("\n\n== engine.log ==\n");
+    o.push_str(&tail(&config::log_path(), 20));
+    o.push('\n');
+
+    let path = config::app_dir().join("diagnostics.txt");
+    let _ = fs::create_dir_all(config::app_dir());
+    fs::write(&path, o).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
 }
 
 #[cfg(test)]

@@ -70,12 +70,32 @@ impl DirectState {
         });
     }
 
+    /// Write the diagnostics report (elevated, to see inside audiodg.exe) and
+    /// open it in Notepad.
+    fn diagnose(&mut self) {
+        *self.job.lock().unwrap() = Job::Running("Collecting diagnostics…".into());
+        let (job, ctx) = (self.job.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            let path = rust_eq_max::config::app_dir().join("diagnostics.txt");
+            // Without admin (UAC cancelled) the report is still useful.
+            let r = direct::run_elevated(direct::DIAGNOSE_FLAG)
+                .or_else(|_| direct::diagnose().map(|_| ()))
+                .map(|()| {
+                    let _ = std::process::Command::new("notepad").arg(&path).spawn();
+                    format!("Diagnostics written to {}. Send its contents to get help.", path.display())
+                });
+            *job.lock().unwrap() = Job::Done(r);
+            ctx.request_repaint();
+        });
+    }
+
     fn apply(&mut self, ids: &[String]) {
         let args = format!("{} {}", direct::APPLY_FLAG, ids.join(","));
         let done = if ids.is_empty() {
             "EQ turned off on all devices."
         } else {
-            "Done. The EQ is now on for the ticked devices."
+            "Done. The EQ is now on for the ticked devices. Not hearing it? Restart the \
+             PC once; if it still doesn't apply, click Diagnostics…"
         };
         self.run("Applying (Windows audio restarts for a moment)…", args, done);
     }
@@ -172,6 +192,13 @@ impl App {
                     }
                     if changed && ui.add_enabled(!busy, egui::Button::new("Undo")).clicked() {
                         self.direct.pending = None;
+                    }
+                    if ui
+                        .add_enabled(!busy, egui::Button::new("Diagnostics…"))
+                        .on_hover_text("Writes a report on why the EQ may not apply and opens it in Notepad.")
+                        .clicked()
+                    {
+                        self.direct.diagnose();
                     }
                     let installed = s.installed_version.is_some();
                     if ui

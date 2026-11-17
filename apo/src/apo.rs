@@ -7,9 +7,10 @@ use arc_swap::ArcSwap;
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::core::{implement, Interface, IUnknown, Result, GUID, HRESULT};
 use windows::Win32::Foundation::{
     BOOL, CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_INVALIDARG, E_OUTOFMEMORY, E_POINTER,
@@ -24,12 +25,30 @@ pub const CLSID: GUID = GUID::from_u128(CLSID_U128);
 const IEEE_FLOAT: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
 const MAX_CHANNELS: u32 = 32;
 
+/// Append a line to `%ProgramData%\rust-eq-max\apo.log` (never from the
+/// real-time thread). Shows whether Windows loads the filter at all.
+pub fn apo_log(msg: &str) {
+    let path = crate::config::app_dir().join("apo.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024) {
+        let _ = std::fs::remove_file(&path);
+    }
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "[{secs}] pid {} {msg}", std::process::id());
+    }
+}
+
 /// State shared with the config watcher thread.
 struct Shared {
     design: ArcSwap<EqDesign>,
     config: Mutex<Config>,
     rate: AtomicU32,
+    channels: AtomicU32,
     stop: AtomicBool,
+    /// Statistics from the real-time thread (relaxed atomics only).
+    blocks: AtomicU64,
+    peak_in: AtomicU32,
+    peak_out: AtomicU32,
 }
 
 impl Shared {
@@ -41,7 +60,13 @@ impl Shared {
 }
 
 fn load_config() -> Config {
-    Config::load(&config_path()).unwrap_or_default()
+    match Config::load(&config_path()) {
+        Ok(c) => c,
+        Err(e) => {
+            apo_log(&format!("config not readable, EQ is flat: {e}"));
+            Config::default()
+        }
+    }
 }
 
 fn modified(p: &Path) -> Option<SystemTime> {
@@ -52,15 +77,36 @@ fn modified(p: &Path) -> Option<SystemTime> {
 fn watch(shared: Arc<Shared>) {
     let path = config_path();
     let mut mtime = modified(&path);
+    let mut last_report = Instant::now();
+    let mut reported_blocks = 0u64;
     while !shared.stop.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(250));
         let m = modified(&path);
         if m != mtime {
             mtime = m;
-            if let Ok(cfg) = Config::load(&path) {
-                *shared.config.lock().unwrap_or_else(|e| e.into_inner()) = cfg;
-                shared.redesign();
+            match Config::load(&path) {
+                Ok(cfg) => {
+                    *shared.config.lock().unwrap_or_else(|e| e.into_inner()) = cfg;
+                    shared.redesign();
+                }
+                Err(e) => apo_log(&format!("config reload failed: {e}")),
             }
+        }
+        // Every 30 s while audio flows: proof that sound passes through.
+        let blocks = shared.blocks.load(Ordering::Relaxed);
+        if last_report.elapsed() > Duration::from_secs(30) && blocks != reported_blocks {
+            last_report = Instant::now();
+            reported_blocks = blocks;
+            let d = shared.design.load();
+            let pin = f32::from_bits(shared.peak_in.swap(0, Ordering::Relaxed));
+            let pout = f32::from_bits(shared.peak_out.swap(0, Ordering::Relaxed));
+            apo_log(&format!(
+                "processing: {blocks} blocks, {} ch @ {} Hz, peak in {pin:.3} out {pout:.3}, EQ {} with {} active bands",
+                shared.channels.load(Ordering::Relaxed),
+                shared.rate.load(Ordering::Relaxed),
+                if d.enabled { "on" } else { "off" },
+                d.filters.len()
+            ));
         }
     }
 }
@@ -97,8 +143,13 @@ impl EqApo {
             design: ArcSwap::from_pointee(EqDesign::new(&cfg, 48000.0)),
             config: Mutex::new(cfg),
             rate: AtomicU32::new(48000),
+            channels: AtomicU32::new(2),
             stop: AtomicBool::new(false),
+            blocks: AtomicU64::new(0),
+            peak_in: AtomicU32::new(0),
+            peak_out: AtomicU32::new(0),
         });
+        apo_log(&format!("created by {}", exe_name()));
         let s = shared.clone();
         let _ = std::thread::Builder::new()
             .name("rust-eq-max-apo-config".into())
@@ -118,6 +169,13 @@ impl EqApo {
     fn rt(&self) -> &mut Rt {
         unsafe { &mut *self.rt.0.get() }
     }
+}
+
+fn exe_name() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_default()
 }
 
 impl Default for EqApo {
@@ -196,7 +254,9 @@ impl IAudioProcessingObject_Impl for EqApo_Impl {
         }
     }
 
-    fn Initialize(&self, _cbdatasize: u32, _pbydata: *const u8) -> Result<()> {
+    fn Initialize(&self, cbdatasize: u32, _pbydata: *const u8) -> Result<()> {
+        // 32/48/56.. bytes = APOInitSystemEffects / 2 / 3 (tells which slot type loaded us).
+        apo_log(&format!("Initialize ({cbdatasize} bytes of init data)"));
         // The init data (APOInitSystemEffects*) describes the endpoint; the EQ
         // is the same on every device, so nothing in it is needed.
         let rt = self.rt();
@@ -263,7 +323,9 @@ impl IAudioProcessingObjectConfiguration_Impl for EqApo_Impl {
         }
         rt.channels = ch_in;
         rt.proc = Processor::new(ch_in as usize);
+        self.shared.channels.store(ch_in, Ordering::Relaxed);
         self.shared.rate.store(rate_in.round() as u32, Ordering::Relaxed);
+        apo_log(&format!("LockForProcess: float32, {ch_in} ch @ {rate_in} Hz"));
         self.shared.redesign();
         rt.locked = true;
         Ok(())
@@ -317,8 +379,23 @@ impl IAudioProcessingObjectRT_Impl for EqApo_Impl {
             }
             let buf = std::slice::from_raw_parts_mut(dst, n);
             let design = self.shared.design.load();
+            let (mut pin, mut pout) = (0f32, 0f32);
             for frame in buf.chunks_exact_mut(ch) {
+                for x in frame.iter() {
+                    pin = pin.max(x.abs());
+                }
                 rt.proc.process_frame(&design, frame);
+                for x in frame.iter() {
+                    pout = pout.max(x.abs());
+                }
+            }
+            let sh = &self.shared;
+            sh.blocks.fetch_add(1, Ordering::Relaxed);
+            if pin > f32::from_bits(sh.peak_in.load(Ordering::Relaxed)) {
+                sh.peak_in.store(pin.to_bits(), Ordering::Relaxed);
+            }
+            if pout > f32::from_bits(sh.peak_out.load(Ordering::Relaxed)) {
+                sh.peak_out.store(pout.to_bits(), Ordering::Relaxed);
             }
             rt.proc.flush_denormals();
             o.u32BufferFlags = BUFFER_VALID;

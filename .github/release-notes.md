@@ -1,5 +1,9 @@
 **Windows build.** 16-band parametric system equalizer, written in Rust. (Linux builds are under the `linux-v*` releases.)
 
+### What's new in 0.3.1
+- Direct exe: fixes the EQ not applying. Apply now also restarts *Windows Audio Endpoint Builder* (it caches the device effect settings), allows Windows to load the unsigned filter (`DisableProtectedAudioDG`), and turns off "Disable all enhancements" wherever Windows stores it. If you still don't hear the EQ, restart the PC once.
+- Direct exe: new **Diagnostics…** button. It writes a report (devices' effect settings, registration, whether Windows Audio loaded the filter, and the filter's own log) and opens it in Notepad.
+
 ### What's new in 0.3.0
 - **New: Direct exe, no VB-Cable needed.** `rust-eq-max-x.y.z-direct.exe` is a single file. Tick your speakers or headphones and click Apply: the EQ then runs inside Windows' own audio engine (as an audio processing object), for everything played on that device, with no added latency. Admin permission is needed once per change. Settings apply live and stay on after reboot.
 - The virtual-cable versions now capture the cable's playback device (loopback), so a microphone can't be picked by mistake. The output can be any other playback device, including another virtual one.

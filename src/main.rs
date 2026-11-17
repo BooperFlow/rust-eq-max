@@ -7,6 +7,7 @@
 //! Direct build (`--features direct`, no VB-Cable), run elevated by the window:
 //!   rust-eq-max.exe --direct-apply {guid},{guid}   put the EQ on these playback devices
 //!   rust-eq-max.exe --direct-uninstall             remove the audio filter from Windows
+//!   rust-eq-max.exe --direct-diagnose              write %ProgramData%\rust-eq-max\diagnostics.txt
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -35,6 +36,8 @@ fn main() {
             Some(direct::apply(&ids))
         } else if pos(direct::UNINSTALL_FLAG).is_some() {
             Some(direct::uninstall())
+        } else if pos(direct::DIAGNOSE_FLAG).is_some() {
+            Some(direct::diagnose().map(|_| ()))
         } else {
             None
         };
