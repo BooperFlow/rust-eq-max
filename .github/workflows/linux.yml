@@ -39,6 +39,12 @@ jobs:
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
           echo "VERSION=$v" >> "$GITHUB_ENV"
+          # Numbering rule: a digit never reaches 10; x.y.9 -> x.(y+1).0, x.9.9 -> (x+1).0.0
+          IFS=. read -r _ minor patch <<< "$v"
+          if (( minor > 9 || patch > 9 )); then
+            echo "::error::Version $v breaks the numbering rule (after x.y.9 comes x.(y+1).0)"
+            exit 1
+          fi
           if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "v$v" ]]; then
             echo "::error::Release $RELEASE_TAG does not match the linux branch's Cargo.toml version $v"
             exit 1

@@ -52,6 +52,20 @@ pub fn run(started_by_app: bool) {
     };
 
     log_line("engine started");
+    // Tray icon; "Quit" there also removes the virtual device so apps fall
+    // back to the real output instead of going silent.
+    let tray_quit = Arc::new(AtomicBool::new(false));
+    let tray = rust_eq_max::tray::spawn(status.clone(), tray_quit.clone());
+    {
+        let (quit, tray_quit) = (quit.clone(), tray_quit.clone());
+        thread::spawn(move || loop {
+            if tray_quit.load(Ordering::Relaxed) {
+                quit.store(true, Ordering::Relaxed);
+                return;
+            }
+            thread::sleep(Duration::from_millis(200));
+        });
+    }
     let backend = loop {
         if quit.load(Ordering::Relaxed) {
             log_line("engine stopped on request");
@@ -78,6 +92,12 @@ pub fn run(started_by_app: bool) {
         // 0. Stop on request (updater / settings window).
         if quit.load(Ordering::Relaxed) {
             drop(engine.take()); // stops the capture/playback helpers
+            if tray_quit.load(Ordering::Relaxed) {
+                if let Err(e) = backend.remove_virtual_sink(&cfg.virtual_sink) {
+                    log_line(&format!("could not remove the virtual device: {e}"));
+                }
+            }
+            drop(tray);
             log_line("engine stopped on request");
             return;
         }
@@ -91,6 +111,7 @@ pub fn run(started_by_app: bool) {
                     let restart = new.virtual_sink != cfg.virtual_sink
                         || new.output_device != cfg.output_device
                         || new.latency_ms != cfg.latency_ms;
+                    tray.set_enabled(new.enabled);
                     cfg = new;
                     if restart {
                         engine = None;

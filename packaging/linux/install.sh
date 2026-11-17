@@ -51,4 +51,11 @@ echo "Rust EQ Max installed."
 echo "  * Open \"Rust EQ Max\" from your app menu (or run: rust-eq-max) to adjust the EQ."
 echo "  * In your apps or sound settings, pick \"Rust EQ Max\" as the output device."
 echo "  * Uninstall: $DATA_DIR/rust-eq-max/uninstall.sh"
+# GNOME has no tray area without the AppIndicator extension.
+if [[ "${XDG_CURRENT_DESKTOP:-}" == *GNOME* ]] && have busctl \
+    && ! busctl --user status org.kde.StatusNotifierWatcher >/dev/null 2>&1; then
+    echo "  * Tray icon: GNOME needs the AppIndicator extension to show it:"
+    echo "      sudo apt install gnome-shell-extension-appindicator   (then log out and back in,"
+    echo "      and turn it on in the Extensions app if needed)"
+fi
 case ":$PATH:" in *":$BIN_DIR:"*) ;; *) echo "  * Note: $BIN_DIR is not in your PATH." ;; esac

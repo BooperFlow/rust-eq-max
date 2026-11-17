@@ -5,4 +5,5 @@ pub mod backend;
 pub mod config;
 pub mod dsp;
 pub mod ipc;
+pub mod tray;
 pub mod update;

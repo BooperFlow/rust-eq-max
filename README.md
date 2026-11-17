@@ -105,6 +105,20 @@ q = 0.7
 Presets are stored in `~/.config/rust-eq-max/presets/`. The engine log is
 `~/.config/rust-eq-max/engine.log`.
 
+## Tray icon
+
+While the engine runs in the background, Rust EQ Max shows an icon in the
+system tray. Closing the settings window keeps it there. Click the icon to open
+the settings. Its menu has **Open settings**, **EQ on** (switch the EQ off and
+on without opening the window) and **Quit Rust EQ Max**. Quit stops the engine
+and removes the Rust EQ Max device, so apps play on your real output again.
+
+KDE, XFCE, Cinnamon and Ubuntu's GNOME show the icon out of the box. Plain
+GNOME (Debian, Fedora) needs the AppIndicator extension:
+`sudo apt install gnome-shell-extension-appindicator` (or
+`sudo dnf install gnome-shell-extension-appindicator`), then log out and back
+in. Without a tray area, the engine still runs normally.
+
 ## Updates
 
 The settings window checks GitHub Releases (`v*` tags, the newest that has a Linux package) at startup. When a
@@ -137,6 +151,10 @@ Windows and Linux files. Bump `version` in `Cargo.toml` on both the `linux`
 and `windows` branches, then push a tag such as `v0.5.0` on `main`. The
 Windows workflow creates the release and calls this branch's workflow, which
 attaches the Linux package.
+
+**Version numbers:** no digit after the first goes past 9. The next version
+after x.y.9 is x.(y+1).0, and after x.9.9 it is (x+1).0.0 (0.5.9 → 0.6.0,
+0.9.9 → 1.0.0). CI refuses a version like 0.5.10.
 
 ## How the engine works
 
